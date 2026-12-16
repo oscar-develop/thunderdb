@@ -49,8 +49,10 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev libgl1-mesa-dev libdbus-1-dev pkg-config
       - name: Start the servers
         run: docker compose -f dev/compose.yaml up -d --wait
+      # latest_from_github asks the real GitHub API, which limits anonymous requests from
+      # the shared runners: it is run by hand.
       - name: Integration tests
-        run: cargo test --workspace -- --ignored --skip timing --skip system_keyring --skip tls_with --skip verify_full --test-threads 4
+        run: cargo test --workspace -- --ignored --skip timing --skip system_keyring --skip latest_from_github --skip tls_with --skip verify_full --test-threads 4
       # Only these trust the test authority: another one checks that it is rejected.
       - name: TLS tests with the test authority
         env:
