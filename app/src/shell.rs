@@ -1169,14 +1169,21 @@ mod tests {
         };
         settle(&mut h, connected);
         let wait = |h: &mut Harness<'_, Option<Shell>>, text: &str| {
-            for _ in 0..1000 {
+            // By time and not by rounds: the CI machines are slow and run several tests at once.
+            // On failure, any error that is shown says what went wrong.
+            let limit = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < limit {
                 if h.query_all_by_label_contains(text).next().is_some() {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(5));
                 h.run_steps(1);
             }
-            panic!("{text} never showed up");
+            let shown: Vec<String> = h
+                .query_all_by_label_contains(tr(thunderdb_postgres::conn::QUERY_FAILED))
+                .map(|n| format!("{n:?}"))
+                .collect();
+            panic!("{text} never showed up {shown:?}");
         };
         let write = |h: &mut Harness<'_, Option<Shell>>, text: &str| {
             h.event(egui::Event::Text(text.into()));
