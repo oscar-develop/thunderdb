@@ -54,7 +54,8 @@ jobs:
       - name: Integration tests
         run: cargo test --workspace -- --ignored --skip timing --skip system_keyring --skip latest_from_github --skip tls_with --skip verify_full --test-threads 4
       # Only these trust the test authority: another one checks that it is rejected.
+      # The path is absolute because each test runs from its own crate folder.
       - name: TLS tests with the test authority
         env:
-          SSL_CERT_FILE: dev/tls/ca.crt
+          SSL_CERT_FILE: ${{ github.workspace }}/dev/tls/ca.crt
         run: cargo test --workspace -- --ignored tls_with verify_full
