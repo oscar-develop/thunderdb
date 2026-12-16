@@ -344,13 +344,16 @@ async fn run(mut worker: WorkerLink<MongoCmd, MongoEvt>, target: Target) {
 
     loop {
         let request = tokio::select! {
-            request = worker.recv() => request,
+            // The new client first: it is handed over before `Connected` is sent, so whatever
+            // the interface asks for after that must already find it.
+            biased;
             Some(new) = connected_rx.recv() => {
                 if let Some(old) = client.replace(new) {
                     tokio::spawn(async move { old.shutdown().await });
                 }
                 continue;
             }
+            request = worker.recv() => request,
         };
         let Some(request) = request else { break };
         let id = request.id;
