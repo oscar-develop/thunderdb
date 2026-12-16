@@ -211,7 +211,7 @@ fn find(database: &str, filter: Document, limit: usize) -> Find {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn probe_with_and_without_authentication() {
     let info = open(&[]).probe().await.unwrap();
     assert!(info.version.starts_with('8'), "{info:?}");
@@ -228,7 +228,7 @@ async fn probe_with_and_without_authentication() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn explorer_pages_and_commands() {
     const DB: &str = "thunderdb_explorador";
     setup(DB).await;
@@ -331,7 +331,7 @@ async fn explorer_pages_and_commands() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn find_options_skip_limit_hint_and_collation() {
     const DB: &str = "thunderdb_opciones";
     setup(DB).await;
@@ -400,7 +400,7 @@ async fn find_options_skip_limit_hint_and_collation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn schema_indexes_and_validation() {
     const DB: &str = "thunderdb_admin";
     setup(DB).await;
@@ -468,7 +468,7 @@ async fn schema_indexes_and_validation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn edits_check_that_nothing_changed() {
     const DB: &str = "thunderdb_edicion";
     let db = setup(DB).await;
@@ -566,7 +566,7 @@ async fn edits_check_that_nothing_changed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn read_only_cancel_and_timeout() {
     const DB: &str = "thunderdb_seguridad";
     setup(DB).await;
@@ -636,7 +636,7 @@ async fn read_only_cancel_and_timeout() {
 /// Measurement with 200,000 documents (created the first time in `thunderdb_medida`).
 /// `cargo test --release -p thunderdb-mongo --test server -- --ignored --nocapture timing`
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn timing_with_200k_documents() {
     const DB: &str = "thunderdb_medida";
     const TOTAL: u64 = 200_000;

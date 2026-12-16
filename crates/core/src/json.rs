@@ -191,7 +191,7 @@ mod tests {
             kinds(r#"  "a" : -1.5e3,"#),
             [Key, Punctuation, Number, Punctuation]
         );
-        assert_eq!(kinds(r#""sin cerrar \"#), [String]);
+        assert_eq!(kinds(r#""unclosed \"#), [String]);
         assert_eq!(kinds("ñandú €"), [Literal]);
     }
 }

@@ -131,7 +131,7 @@ mod tests {
 
     /// Against the real GitHub, with a repository that always has releases.
     #[test]
-    #[ignore = "necesita internet"]
+    #[ignore = "needs internet"]
     fn latest_from_github() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let release = runtime.block_on(latest("rust-lang/rust")).unwrap().unwrap();

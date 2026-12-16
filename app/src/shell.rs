@@ -959,7 +959,7 @@ mod tests {
 
     /// Create, edit, rename and delete a key with the mouse and the keyboard.
     #[test]
-    #[ignore = "necesita dev/compose.yaml"]
+    #[ignore = "needs dev/compose.yaml"]
     fn redis_keys_from_the_interface() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = harness(dir.path(), &Arc::default());
@@ -1050,7 +1050,7 @@ mod tests {
 
     /// End to end: test the data, save, connect, use the console and close.
     #[test]
-    #[ignore = "necesita dev/compose.yaml"]
+    #[ignore = "needs dev/compose.yaml"]
     fn redis_console_from_the_interface() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = harness(dir.path(), &Arc::default());
@@ -1129,7 +1129,7 @@ mod tests {
 
     /// End to end with PostgreSQL: test, connect, autocomplete, run and see the error.
     #[test]
-    #[ignore = "necesita dev/compose.yaml"]
+    #[ignore = "needs dev/compose.yaml"]
     fn postgres_from_the_interface() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = harness(dir.path(), &Arc::default());
@@ -1176,7 +1176,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
                 h.run_steps(1);
             }
-            panic!("no aparece {text}");
+            panic!("{text} never showed up");
         };
         let write = |h: &mut Harness<'_, Option<Shell>>, text: &str| {
             h.event(egui::Event::Text(text.into()));

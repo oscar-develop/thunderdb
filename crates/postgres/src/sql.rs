@@ -760,7 +760,7 @@ mod tests {
     #[test]
     fn skips_empty_statements() {
         assert_eq!(pieces(" ;; -- nada\n;select 1;;"), ["select 1"]);
-        assert!(pieces("  -- solo un comentario").is_empty());
+        assert!(pieces("  -- only a comment").is_empty());
     }
 
     #[test]

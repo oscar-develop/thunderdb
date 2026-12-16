@@ -74,6 +74,15 @@ async fn scanned(c: &mut Client, generation: u64) -> (ScanStatus, Arc<Snapshot>)
         }
         // On stopping, one more view always arrives, with the latest.
         if let (Some(_), Some(_)) = (&status, &last) {
+            // The status and the views travel apart: a view built before the end can still
+            // arrive after it, so the last one is taken once nothing else comes.
+            while let Some(event) = c.try_event(Duration::from_millis(300)).await {
+                if let RedisEvt::Keys(s) = event
+                    && s.generation == generation
+                {
+                    last = Some(s);
+                }
+            }
             return (status.unwrap(), last.unwrap());
         }
     }
@@ -93,6 +102,19 @@ impl Client {
         let event = client.event().await;
         assert!(matches!(event, RedisEvt::Connected(_)), "{event:?}");
         client
+    }
+
+    /// The next event, if one arrives within `wait`.
+    async fn try_event(&mut self, wait: Duration) -> Option<RedisEvt> {
+        let limit = Instant::now() + wait;
+        loop {
+            let mut got = None;
+            self.0.poll(Duration::ZERO, |e| got = Some(e.body));
+            if got.is_some() || Instant::now() >= limit {
+                return got;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 
     async fn event(&mut self) -> RedisEvt {
@@ -136,7 +158,7 @@ impl Client {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn console_against_every_server() {
     for (port, password) in [(REDIS, ""), (REDIS_6, "clave-antigua"), (VALKEY, "")] {
         let mut c = Client::open(target(port, password, &[("database", 9.into())])).await;
@@ -174,7 +196,7 @@ async fn console_against_every_server() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn dangerous_commands_are_not_sent_until_confirmed() {
     let mut c = Client::open(target(REDIS, "", &[("database", 7.into())])).await;
     c.ok("SET t:x 1").await;
@@ -190,7 +212,7 @@ async fn dangerous_commands_are_not_sent_until_confirmed() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn read_only_profiles_cannot_write() {
     for (port, password) in [(REDIS, ""), (REDIS_6, "clave-antigua"), (VALKEY, "")] {
         let config = [("read_only", true.into()), ("database", 6.into())];
@@ -215,7 +237,7 @@ async fn read_only_profiles_cannot_write() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn a_blocked_command_can_be_cancelled() {
     let config = [("command_timeout", 1.into()), ("database", 5.into())];
     let mut c = Client::open(target(REDIS, "", &config)).await;
@@ -237,7 +259,7 @@ async fn a_blocked_command_can_be_cancelled() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn slow_commands_time_out_and_dropped_connections_recover() {
     let config = [("command_timeout", 1.into()), ("database", 4.into())];
     let mut c = Client::open(target(REDIS_6, "clave-antigua", &config)).await;
@@ -268,7 +290,7 @@ async fn slow_commands_time_out_and_dropped_connections_recover() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn probe_explains_what_is_wrong() {
     let user = |name: &str| [("username", Json::from(name))];
     let info = |r: Result<ServerInfo, _>| r.unwrap();
@@ -334,7 +356,7 @@ async fn tls_with_a_trusted_certificate() {
 
 /// Measurement, not a check: `cargo test --release -- --ignored --nocapture timing`.
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn timing_of_a_huge_reply() {
     let mut c = Client::open(target(REDIS, "", &[("database", 3.into())])).await;
     c.ok("FLUSHDB").await;
@@ -350,12 +372,12 @@ async fn timing_of_a_huge_reply() {
     for _ in 0..1000 {
         total += c.run("GET t:nada").await.elapsed;
     }
-    println!("GET: {:?} de media", total / 1000);
+    println!("GET: {:?} mean", total / 1000);
     c.ok("FLUSHDB").await;
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn explorer_scans_filters_and_inspects() {
     for (port, password) in [(REDIS, ""), (REDIS_6, "clave-antigua"), (VALKEY, "")] {
         let config = [("database", 2.into()), ("read_only", true.into())];
@@ -439,7 +461,7 @@ async fn explorer_scans_filters_and_inspects() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn scan_pauses_and_continues_without_losing_keys() {
     let config = [("database", 1.into()), ("scan_limit", 20_000.into())];
     let mut c = Client::open(target(REDIS, "", &config)).await;
@@ -468,7 +490,7 @@ async fn scan_pauses_and_continues_without_losing_keys() {
 
 /// Measurement with a million keys of every type.
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn timing_of_a_million_keys() {
     let mut c = Client::open(target(REDIS, "", &[])).await;
     if c.ok("DBSIZE").await != "(integer) 1000000" {
@@ -593,7 +615,7 @@ fn failed(result: Result<After, UiError>) -> thunderdb_core::Text {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn every_type_can_be_created_edited_and_deleted() {
     for (port, password) in SERVERS {
         let mut c = Client::open(target(port, password, &[("database", 3.into())])).await;
@@ -782,7 +804,7 @@ async fn every_type_can_be_created_edited_and_deleted() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn big_collections_are_read_by_pages() {
     const TOTAL: usize = 5_000;
     const FILL: &str = "for i=1,5000 do redis.call('HSET','h','f'..i,i) redis.call('RPUSH','l',i) \
@@ -823,7 +845,7 @@ async fn big_collections_are_read_by_pages() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn a_branch_can_be_deleted() {
     let mut c = Client::open(target(REDIS, "", &[("database", 5.into())])).await;
     c.ok("FLUSHDB").await;
@@ -859,7 +881,7 @@ async fn a_branch_can_be_deleted() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn server_report_and_messages() {
     for (port, password) in SERVERS {
         let mut c = Client::open(target(port, password, &[])).await;
@@ -924,7 +946,7 @@ async fn server_report_and_messages() {
 
 /// Measurements with very large data.
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn timing_of_big_values() {
     let mut c = Client::open(target(REDIS, "", &[("database", 6.into())])).await;
     c.ok("FLUSHDB").await;
@@ -1043,7 +1065,7 @@ async fn timing_of_big_values() {
 /// Big keys: walks the whole database and sorts by size. Slow log: reads and
 /// empties it (and doesn't empty it when read-only).
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn memory_analysis_and_slowlog() {
     let mut c = Client::open(target(REDIS, "", &[("database", 12.into())])).await;
     c.ok("FLUSHDB").await;

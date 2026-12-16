@@ -204,7 +204,7 @@ fn group(items: &[Item], kind: GroupKind) -> &Item {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn every_ssl_mode_and_login_error() {
     for ssl in ["disable", "prefer", "require"] {
         let info = target(&[("ssl_mode", ssl.into())]).probe().await;
@@ -250,7 +250,7 @@ async fn verify_full_with_the_test_authority() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn explorer_reads_every_kind_of_object() {
     setup(
         "DROP SCHEMA IF EXISTS prueba_arbol CASCADE;
@@ -381,7 +381,7 @@ async fn explorer_reads_every_kind_of_object() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn tab_runs_statements_and_reports_errors() {
     let (mut s, _) = Session::open(target(&[("row_limit", 1000.into())])).await;
     s.open_tab("postgres").await;
@@ -496,7 +496,7 @@ async fn tab_runs_statements_and_reports_errors() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn cancel_timeout_and_read_only() {
     let (mut s, _) = Session::open(target(&[])).await;
     s.open_tab("postgres").await;
@@ -551,7 +551,7 @@ async fn cancel_timeout_and_read_only() {
 
 /// Measurement, not a check: `cargo test --release -- --ignored --nocapture timing`.
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn timing_of_the_explorer_and_queries() {
     // 300 tables of 12 columns in a schema.
     let mut sql =
@@ -570,7 +570,7 @@ async fn timing_of_the_explorer_and_queries() {
 
     let started = Instant::now();
     s.load(NodeRef::Databases).await.unwrap();
-    println!("lista de bases de datos: {:?}", started.elapsed());
+    println!("database list: {:?}", started.elapsed());
     let started = Instant::now();
     let schema = NodeRef::Schema {
         database: "postgres".into(),
@@ -637,7 +637,7 @@ async fn timing_of_the_explorer_and_queries() {
 }
 
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn transactions_explain_export_and_edits() {
     setup(
         "DROP SCHEMA IF EXISTS prueba_datos CASCADE;
@@ -917,7 +917,7 @@ async fn timing_with_five_million_rows() {
 /// The generated DDL creates the same thing again: the schema is dropped, the DDL is run and it comes out the same.
 /// The exported INSERTs load the rows again as they were.
 #[tokio::test]
-#[ignore = "necesita dev/compose.yaml"]
+#[ignore = "needs dev/compose.yaml"]
 async fn ddl_and_insert_export_round_trip() {
     let schema_sql = "DROP SCHEMA IF EXISTS prueba_ddl CASCADE;
          CREATE SCHEMA prueba_ddl;";

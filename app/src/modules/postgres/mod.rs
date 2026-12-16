@@ -646,7 +646,7 @@ mod tests {
     fn until(h: &mut H, what: &str, ready: impl Fn(&PostgresView) -> bool) {
         let limit = Instant::now() + Duration::from_secs(20);
         while !ready(h.state()) {
-            assert!(Instant::now() < limit, "no llega: {what}");
+            assert!(Instant::now() < limit, "never arrived: {what}");
             h.step();
             std::thread::sleep(Duration::from_millis(2));
         }
