@@ -1,0 +1,7 @@
+/target
+*.log
+.env*
+!.env.example
+/dev/tls/
+/dist
+.claude/

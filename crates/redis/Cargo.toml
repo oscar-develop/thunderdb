@@ -1,0 +1,30 @@
+[package]
+name = "thunderdb-redis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+thunderdb-core.workspace = true
+futures-util.workspace = true
+nucleo-matcher.workspace = true
+redis.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "keys"
+harness = false
+
+[lints]
+workspace = true

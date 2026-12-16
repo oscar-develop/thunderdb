@@ -1,0 +1,58 @@
+# Builds and tests on Windows, macOS and Linux. Tests that need servers (marked
+# #[ignore]) run only on Linux, with the same containers as dev/compose.yaml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  comprobar:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux dependencies (X11 and Wayland)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev libgl1-mesa-dev libdbus-1-dev pkg-config
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      - run: cargo test --workspace
+      - name: Release build
+        run: cargo build --release -p thunderdb
+
+  servidores:
+    name: tests with servers (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev libgl1-mesa-dev libdbus-1-dev pkg-config
+      - name: Start the servers
+        run: docker compose -f dev/compose.yaml up -d --wait
+      - name: Integration tests
+        run: cargo test --workspace -- --ignored --skip timing --skip system_keyring --skip tls_with --skip verify_full --test-threads 4
+      # Only these trust the test authority: another one checks that it is rejected.
+      - name: TLS tests with the test authority
+        env:
+          SSL_CERT_FILE: dev/tls/ca.crt
+        run: cargo test --workspace -- --ignored tls_with verify_full

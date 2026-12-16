@@ -1,0 +1,146 @@
+# Windows releases. When a v* tag is pushed (for example v1.0.0):
+#   1. builds thunderdb.exe for x64 and arm64 (each on its own runner, no cross-compiling),
+#   2. packages the installer (Inno Setup), the MSI (WiX) and the portable ZIP for each,
+#   3. computes each file's SHA-256 and sends them to VirusTotal if there is a key,
+#   4. and creates the release as a DRAFT, to be reviewed and published by hand.
+#
+# "Run workflow" (by hand, without a tag) does steps 1 and 2 and keeps the files as
+# workflow artifacts: useful to test the packaging without publishing anything.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compilar:
+    name: build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: The tag matches the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match version $version in Cargo.toml"
+          }
+      - name: Build
+        run: cargo build --release --locked -p thunderdb --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/thunderdb.exe
+          if-no-files-found: error
+
+  empaquetar:
+    name: package
+    needs: compilar
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: exe-*
+          path: build
+      - name: Tools (Inno Setup and WiX 5)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          dotnet tool install --global wix --version 5.0.2
+
+      # Code signing: once there is a certificate, sign build/exe-*/thunderdb.exe here before
+      # packaging, and then the installers and the MSI. Only what this CI built gets signed.
+      # - name: Sign the executables
+      #   if: startsWith(github.ref, 'refs/tags/v')
+      #   run: ...
+
+      - name: Package x64 and arm64
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            ./packaging/windows/package.ps1 -Arch $arch -Exe "build/exe-$arch/thunderdb.exe" -OutDir dist
+          }
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thunderdb-windows
+          path: dist/*
+          if-no-files-found: error
+
+  publicar:
+    name: create the release (draft)
+    needs: empaquetar
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: thunderdb-windows
+          path: dist
+      # Optional: with the VT_API_KEY secret (free VirusTotal account) every file is sent
+      # so its scan is ready when the release is published. The links use the SHA-256 either way.
+      - name: Send to VirusTotal
+        if: env.VT_API_KEY != ''
+        run: |
+          for file in dist/*.exe dist/*.msi dist/*.zip; do
+            url=$(curl -sS -H "x-apikey: $VT_API_KEY" https://www.virustotal.com/api/v3/files/upload_url | jq -r .data)
+            curl -sS -H "x-apikey: $VT_API_KEY" -F "file=@$file" "$url" > /dev/null && echo "sent $file"
+            sleep 20  # the free account allows 4 requests per minute
+          done
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          {
+            sed "s/{{VERSION}}/$version/g" .github/release-notes.md
+            echo
+            echo "## SHA-256"
+            echo
+            echo "| File | SHA-256 | VirusTotal |"
+            echo "|---|---|---|"
+            while read -r hash name; do
+              echo "| \`$name\` | \`$hash\` | [scan](https://www.virustotal.com/gui/file/$hash) |"
+            done < <(grep -v SHA256SUMS dist/SHA256SUMS.txt)
+          } > notes.md
+          cat notes.md
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --draft --title "ThunderDB ${TAG#v}" --notes-file notes.md

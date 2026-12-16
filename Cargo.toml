@@ -1,0 +1,81 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/redis", "crates/postgres", "crates/mongo", "app"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/oscar-develop/thunderdb"
+homepage = "https://thundercode.es/thunderdb"
+authors = ["Thundercode"]
+
+[workspace.dependencies]
+thunderdb-core = { path = "crates/core" }
+thunderdb-redis = { path = "crates/redis" }
+thunderdb-postgres = { path = "crates/postgres" }
+thunderdb-mongo = { path = "crates/mongo" }
+
+anyhow = "1"
+criterion = "0.8"
+deadpool-postgres = { version = "0.15", default-features = false, features = ["rt_tokio_1"] }
+directories = "6"
+eframe = { version = "0.38.1", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "system_fonts",
+    "clipboard",
+    "links",
+    "accesskit",
+    "x11",
+    "wayland",
+] }
+egui_kittest = "0.38.1"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = "1"
+keyring = "4"
+log = "0.4"
+# Official driver. With rustls and its own DNS resolution (for mongodb+srv URLs).
+mongodb = "3"
+nucleo-matcher = "0.3"
+# Native file dialogs. On Linux, through the desktop portal (no GTK).
+# Only to ask GitHub for the latest version. rustls with aws-lc-rs, like everything else.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+redis = { version = "1.8.5", default-features = false, features = ["aio", "tokio-rustls-comp"] }
+rustls-native-certs = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+# System language for the first launch.
+sys-locale = "0.3"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
+tokio-postgres = { version = "0.7.19", default-features = false, features = ["runtime"] }
+# Fork of tokio-postgres-rustls: fixes channel binding with SHA-384/512 certificates.
+tokio-postgres-rustls-improved = { version = "0.17", default-features = false, features = ["aws-lc-rs"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+# Dependencies are optimized in development too: unoptimized egui is far too slow.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

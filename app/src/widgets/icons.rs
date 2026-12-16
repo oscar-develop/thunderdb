@@ -1,0 +1,133 @@
+//! Vector icons drawn with strokes: sharp at any scale and without a separate font.
+
+use eframe::egui::{Color32, Painter, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
+use thunderdb_core::module::Icon;
+
+use crate::theme::palette;
+
+pub const PLUS: Icon = Icon {
+    strokes: &[&[(12.0, 5.0), (12.0, 19.0)], &[(5.0, 12.0), (19.0, 12.0)]],
+};
+pub const CLOSE: Icon = Icon {
+    strokes: &[&[(6.5, 6.5), (17.5, 17.5)], &[(17.5, 6.5), (6.5, 17.5)]],
+};
+pub const CHEVRON_RIGHT: Icon = Icon {
+    strokes: &[&[(9.0, 5.5), (15.5, 12.0), (9.0, 18.5)]],
+};
+pub const CHEVRON_DOWN: Icon = Icon {
+    strokes: &[&[(5.5, 9.0), (12.0, 15.5), (18.5, 9.0)]],
+};
+pub const SORT_UP: Icon = Icon {
+    strokes: &[
+        &[(12.0, 19.0), (12.0, 5.0)],
+        &[(6.5, 10.5), (12.0, 5.0), (17.5, 10.5)],
+    ],
+};
+pub const SORT_DOWN: Icon = Icon {
+    strokes: &[
+        &[(12.0, 5.0), (12.0, 19.0)],
+        &[(6.5, 13.5), (12.0, 19.0), (17.5, 13.5)],
+    ],
+};
+pub const EDIT: Icon = Icon {
+    strokes: &[
+        &[
+            (4.5, 19.5),
+            (5.5, 15.0),
+            (16.0, 4.5),
+            (19.5, 8.0),
+            (9.0, 18.5),
+            (4.5, 19.5),
+        ],
+        &[(13.5, 7.0), (17.0, 10.5)],
+    ],
+};
+pub const TRASH: Icon = Icon {
+    strokes: &[
+        &[(4.5, 7.0), (19.5, 7.0)],
+        &[(9.0, 7.0), (9.0, 4.0), (15.0, 4.0), (15.0, 7.0)],
+        &[(6.5, 7.0), (7.5, 20.0), (16.5, 20.0), (17.5, 7.0)],
+    ],
+};
+/// Two sheets, one on top of the other.
+pub const COPY: Icon = Icon {
+    strokes: &[
+        &[
+            (8.5, 8.5),
+            (19.5, 8.5),
+            (19.5, 19.5),
+            (8.5, 19.5),
+            (8.5, 8.5),
+        ],
+        &[
+            (15.5, 8.5),
+            (15.5, 4.5),
+            (4.5, 4.5),
+            (4.5, 15.5),
+            (8.5, 15.5),
+        ],
+    ],
+};
+/// A sheet with a plus: another one like it.
+pub const CLONE: Icon = Icon {
+    strokes: &[
+        &[
+            (5.5, 4.5),
+            (15.0, 4.5),
+            (18.5, 8.0),
+            (18.5, 19.5),
+            (5.5, 19.5),
+            (5.5, 4.5),
+        ],
+        &[(12.0, 9.0), (12.0, 15.0)],
+        &[(9.0, 12.0), (15.0, 12.0)],
+    ],
+};
+pub const PIN: Icon = Icon {
+    strokes: &[
+        &[(7.5, 4.0), (16.5, 4.0)],
+        &[
+            (9.5, 4.0),
+            (9.5, 10.0),
+            (6.5, 14.0),
+            (17.5, 14.0),
+            (14.5, 10.0),
+            (14.5, 4.0),
+        ],
+        &[(12.0, 14.0), (12.0, 20.5)],
+    ],
+};
+pub const SLIDERS: Icon = Icon {
+    strokes: &[
+        &[(4.0, 8.0), (20.0, 8.0)],
+        &[(4.0, 16.0), (20.0, 16.0)],
+        &[(9.0, 5.0), (9.0, 11.0)],
+        &[(15.0, 13.0), (15.0, 19.0)],
+    ],
+};
+
+pub fn paint(painter: &Painter, rect: Rect, icon: &Icon, color: Color32) {
+    let scale = rect.width() / 24.0;
+    let stroke = Stroke::new((1.7 * scale).max(1.2), color);
+    for path in icon.strokes {
+        let points = path
+            .iter()
+            .map(|(x, y)| rect.min + vec2(*x, *y) * scale)
+            .collect();
+        painter.line(points, stroke);
+    }
+}
+
+/// Square button with an icon. `label` is the accessible name and the tooltip.
+pub fn icon_button(ui: &mut Ui, icon: &Icon, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let p = palette(ui);
+    let active = response.hovered() || response.has_focus();
+    if active {
+        ui.painter().rect_filled(rect, 5.0, p.hover);
+    }
+    let color = if active { p.ink } else { p.muted };
+    paint(ui.painter(), rect.shrink(4.5), icon, color);
+    response.on_hover_text(label)
+}

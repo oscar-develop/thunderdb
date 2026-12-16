@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Antivirus or SmartScreen warning
+    url: https://github.com/oscar-develop/thunderdb/blob/main/docs/ANTIVIRUS.md
+    about: Read this first. If your antivirus flags a release, comment on the pinned issue instead of opening a new one.
+  - name: Security vulnerability
+    url: https://github.com/oscar-develop/thunderdb/security/advisories/new
+    about: Report it privately, please.

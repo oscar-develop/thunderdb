@@ -1,0 +1,66 @@
+<!--
+  ThunderDB MSI for companies and deployment through GPO or Intune. WiX Toolset 5.
+
+  Installs for the whole machine (in Program Files) and without questions:
+    msiexec /i ThunderDB-x64.msi /qn
+  A new version replaces the previous one (MajorUpgrade).
+
+  Built by package.ps1:
+    wix build thunderdb.wxs -arch x64|arm64 -d Version=1.0.0 -d SourceExe=<path to the exe> -o <msi>
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- UpgradeCode: never change, it links every version. -->
+  <Package Name="ThunderDB"
+           Manufacturer="Thundercode"
+           Version="$(var.Version)"
+           UpgradeCode="EF0EF7BB-34E9-4AB0-9082-A4CC191795BE"
+           Scope="perMachine"
+           Language="1033"
+           Compressed="yes">
+    <SummaryInformation Description="ThunderDB - native client for Redis, PostgreSQL and MongoDB" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ThunderDB is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="ThunderDB.ico" SourceFile="..\..\assets\brand\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ThunderDB.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://thundercode.es/thunderdb" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/oscar-develop/thunderdb/issues" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="ThunderDB" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="ThunderDB">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="ThunderDBExe" Source="$(var.SourceExe)" Name="thunderdb.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Source="..\..\LICENSE-MIT" />
+      </Component>
+      <Component>
+        <File Source="..\..\LICENSE-APACHE" />
+      </Component>
+    </ComponentGroup>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="F32F28C8-F847-4497-903B-2F18AEF40153">
+        <Shortcut Id="StartMenu"
+                  Name="ThunderDB"
+                  Description="Native client for Redis, PostgreSQL and MongoDB"
+                  Target="[INSTALLFOLDER]thunderdb.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="ThunderDB.ico" />
+        <RegistryValue Root="HKMU" Key="Software\Thundercode\ThunderDB" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+  </Fragment>
+</Wix>

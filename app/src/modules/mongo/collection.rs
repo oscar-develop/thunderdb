@@ -1,0 +1,1243 @@
+//! A collection's tab: find with filter, projection and sort, or aggregation; pages of
+//! documents in a table, document viewer and editing (insert, replace and delete).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    Align, Button, ComboBox, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Role,
+    ScrollArea, Spinner, Ui, WidgetInfo,
+};
+use thunderdb_core::UiError;
+use thunderdb_core::value::ValueDoc;
+use thunderdb_mongo::bson::Document;
+use thunderdb_mongo::docs::{self, Page};
+use thunderdb_mongo::session::{Find, MongoCmd, Source, Written};
+use tokio::sync::oneshot;
+
+use super::Link;
+use super::admin::{AdminPanel, Section};
+use super::docview::{CardAction, Cards, DocView};
+use super::query_bar::{self, Assist, Query};
+use crate::i18n::{self, number, tr};
+use crate::registry::AppCx;
+use crate::theme::{self, dialog, palette};
+use crate::widgets::confirm::Confirm;
+use crate::widgets::editor::{CodeEditor, highlight_json};
+use crate::widgets::saved::{self, Pick};
+use crate::widgets::table::{Cell, CellKind, Column, TableEvent, TableSource, TableState};
+use crate::widgets::value_view::ValueViewer;
+use thunderdb_core::layout::Layout as Prefs;
+use thunderdb_mongo::complete::STAGES;
+use thunderdb_mongo::complete::Target;
+
+const PAGE_SIZES: [usize; 5] = [20, 50, 100, 500, 1_000];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Find,
+    Aggregate,
+    Schema,
+    Indexes,
+    Validation,
+}
+
+impl Mode {
+    /// The ones that show documents (with search, history and view).
+    fn documents(self) -> bool {
+        matches!(self, Mode::Find | Mode::Aggregate)
+    }
+
+    fn section(self) -> Option<Section> {
+        match self {
+            Mode::Schema => Some(Section::Schema),
+            Mode::Indexes => Some(Section::Indexes),
+            Mode::Validation => Some(Section::Validation),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Page,
+    Count,
+    Write,
+    Export,
+}
+
+/// Document open in the panel on the right.
+struct DocPanel {
+    ticket: u64,
+    row: usize,
+    viewer: Option<ValueViewer>,
+}
+
+/// Dialog to insert (without an original) or edit a document.
+struct Editing {
+    original: Option<Arc<Document>>,
+    editor: CodeEditor,
+    error: Option<UiError>,
+}
+
+pub struct CollectionTab {
+    pub id: u64,
+    pub title: String,
+    pub database: String,
+    pub collection: String,
+    view: bool,
+    read_only: bool,
+    mode: Mode,
+    query: Query,
+    options_open: bool,
+    assist: Assist,
+    /// The collection's fields seen in the last page, to suggest them.
+    fields: Vec<String>,
+    pipeline: CodeEditor,
+    skip: u64,
+    page_size: usize,
+    page: Option<Page>,
+    error: Option<UiError>,
+    count: Option<u64>,
+    running: Option<(u64, Work, Instant)>,
+    exported: u64,
+    next_run: u64,
+    page_run: u64,
+    started: bool,
+    table: TableState,
+    widths: Vec<Column>,
+    widths_for: Option<u64>,
+    panel: Option<DocPanel>,
+    next_ticket: u64,
+    editing: Option<Editing>,
+    deleting: Option<(Confirm, Arc<Document>)>,
+    notice: Option<(String, bool)>,
+    choosing: Option<oneshot::Receiver<Option<PathBuf>>>,
+    doc_view: DocView,
+    /// The view chosen by hand, to remember it in the profile.
+    view_changed: Option<DocView>,
+    cards: Cards,
+    admin: AdminPanel,
+}
+
+impl CollectionTab {
+    pub fn new(
+        id: u64,
+        database: String,
+        collection: String,
+        view: bool,
+        read_only: bool,
+        page_size: usize,
+    ) -> Self {
+        Self {
+            id,
+            title: collection.clone(),
+            admin: AdminPanel::new(id, database.clone(), collection.clone(), view, read_only),
+            database,
+            collection,
+            view,
+            read_only,
+            mode: Mode::Find,
+            query: Query::default(),
+            options_open: false,
+            assist: Assist::default(),
+            fields: Vec::new(),
+            pipeline: CodeEditor::new(
+                "[\n  { \"$match\": {} },\n  { \"$limit\": 100 }\n]".into(),
+                highlight_json,
+            ),
+            skip: 0,
+            page_size,
+            page: None,
+            error: None,
+            count: None,
+            running: None,
+            exported: 0,
+            next_run: 0,
+            page_run: u64::MAX,
+            started: false,
+            table: TableState::default(),
+            widths: Vec::new(),
+            widths_for: None,
+            panel: None,
+            next_ticket: 1,
+            editing: None,
+            deleting: None,
+            notice: None,
+            choosing: None,
+            doc_view: DocView::default(),
+            view_changed: None,
+            cards: Cards::default(),
+        }
+    }
+
+    pub fn set_doc_view(&mut self, view: DocView) {
+        self.doc_view = view;
+    }
+
+    pub fn take_view_change(&mut self) -> Option<DocView> {
+        self.view_changed.take()
+    }
+
+    /// Another tab of the same collection with the same search, which reads again.
+    pub fn duplicate(&self, id: u64) -> Self {
+        let mut copy = Self::new(
+            id,
+            self.database.clone(),
+            self.collection.clone(),
+            self.view,
+            self.read_only,
+            self.page_size,
+        );
+        copy.mode = self.mode;
+        copy.query = self.query.clone();
+        copy.options_open = self.options_open;
+        copy.fields.clone_from(&self.fields);
+        copy.pipeline.text.clone_from(&self.pipeline.text);
+        copy.skip = self.skip;
+        copy.doc_view = self.doc_view;
+        copy
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.is_some() || self.admin.is_running()
+    }
+
+    pub fn admin(&mut self) -> &mut AdminPanel {
+        &mut self.admin
+    }
+
+    fn editable(&self) -> bool {
+        !self.view && !self.read_only
+    }
+
+    fn current(&self, run: u64) -> Option<Work> {
+        self.running.filter(|r| r.0 == run).map(|r| r.1)
+    }
+
+    pub fn page_event(&mut self, run: u64, result: Result<Page, UiError>) {
+        if self.current(run) != Some(Work::Page) {
+            return;
+        }
+        self.running = None;
+        match result {
+            Ok(page) => {
+                // The new fields are added: a filtered page doesn't make the others be forgotten.
+                for field in &page.fields {
+                    if !self.fields.contains(field) && self.fields.len() < 2_000 {
+                        self.fields.push(field.clone());
+                    }
+                }
+                self.page = Some(page);
+                self.page_run = run;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn counted(&mut self, run: u64, result: Result<u64, UiError>) {
+        if self.current(run) != Some(Work::Count) {
+            return;
+        }
+        self.running = None;
+        match result {
+            Ok(count) => self.count = Some(count),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// `true` if the page has to be read again.
+    pub fn written(&mut self, run: u64, result: Result<Written, UiError>) -> bool {
+        if self.current(run) != Some(Work::Write) {
+            return false;
+        }
+        self.running = None;
+        match result {
+            Ok(written) => {
+                let text = match written {
+                    Written::Inserted(id) => {
+                        format!("{} · _id {}", tr(i18n::MG_INSERTED), docs::cell(&id))
+                    }
+                    Written::Replaced => tr(i18n::MG_REPLACED).to_owned(),
+                    Written::Deleted => tr(i18n::MG_DELETED).to_owned(),
+                };
+                self.notice = Some((text, false));
+                self.editing = None;
+                self.panel = None;
+                self.count = None;
+                true
+            }
+            Err(e) => {
+                // If the error belongs to the dialog, it stays open to be fixed.
+                match &mut self.editing {
+                    Some(editing) => editing.error = Some(e),
+                    None => self.error = Some(e),
+                }
+                false
+            }
+        }
+    }
+
+    pub fn exporting(&mut self, run: u64, docs: u64) {
+        if self.current(run) == Some(Work::Export) {
+            self.exported = docs;
+        }
+    }
+
+    pub fn exported(&mut self, run: u64, path: &std::path::Path, result: Result<u64, UiError>) {
+        if self.current(run) != Some(Work::Export) {
+            return;
+        }
+        self.running = None;
+        self.notice = Some(match result {
+            Ok(n) => (
+                format!(
+                    "{} {} · {}",
+                    tr(i18n::EXPORTED),
+                    i18n::count(n as usize, i18n::MG_DOC_ONE, i18n::MG_DOCS),
+                    path.display()
+                ),
+                false,
+            ),
+            Err(e) => (format!("{}. {}", tr(e.title), e.detail), true),
+        });
+    }
+
+    pub fn stopped(&mut self, run: u64, error: UiError) {
+        if self.current(run).is_some() {
+            self.running = None;
+            self.error = Some(error);
+        }
+    }
+
+    pub fn inspected(&mut self, ticket: u64, document: Arc<ValueDoc>) {
+        if let Some(panel) = &mut self.panel
+            && panel.ticket == ticket
+        {
+            let mut viewer = ValueViewer::default();
+            viewer.set(document);
+            panel.viewer = Some(viewer);
+        }
+    }
+
+    fn send(&mut self, link: &Link, work: Work, cmd: impl FnOnce(u64, u64) -> MongoCmd) {
+        let run = self.next_run;
+        self.next_run += 1;
+        self.error = None;
+        self.running = Some((run, work, Instant::now()));
+        link.send(cmd(self.id, run));
+    }
+
+    /// What was typed, already converted. The errors say which field they're in.
+    fn find(&self, skip: u64, limit: usize) -> Result<Find, UiError> {
+        let field = |name: &str, text: &str| {
+            docs::parse(text).map_err(|mut e| {
+                e.detail = format!("{name}: {}", e.detail);
+                e
+            })
+        };
+        Ok(Find {
+            database: self.database.clone(),
+            collection: self.collection.clone(),
+            filter: field(tr(i18n::MG_FILTER), &self.query.filter)?,
+            projection: field(tr(i18n::MG_PROJECTION), &self.query.project)?,
+            sort: field(tr(i18n::MG_SORT), &self.query.sort)?,
+            skip,
+            limit,
+            options: self.query.options()?,
+        })
+    }
+
+    fn source(&self, skip: u64, limit: usize) -> Result<Source, UiError> {
+        Ok(match self.mode {
+            Mode::Find => Source::Find(Box::new(self.find(skip, limit)?)),
+            _ => Source::Aggregate {
+                database: self.database.clone(),
+                collection: self.collection.clone(),
+                pipeline: docs::parse_pipeline(&self.pipeline.text)?,
+                skip,
+                limit,
+            },
+        })
+    }
+
+    fn load(&mut self, link: &Link) {
+        self.started = true;
+        self.notice = None;
+        self.panel = None;
+        match self.source(self.skip, self.page_size) {
+            Ok(source) => self.send(link, Work::Page, |tab, run| MongoCmd::Page {
+                tab,
+                run,
+                source,
+            }),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn reload(&mut self, link: &Link) {
+        self.load(link);
+    }
+
+    /// `layout` is the profile's preferences (history and pinned); `changed` is set to
+    /// `true` if they have to be saved.
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        link: &Link,
+        cx: &AppCx,
+        layout: &mut Prefs,
+        changed: &mut bool,
+    ) {
+        let margin = Margin::symmetric(10, 6);
+        let mut run = false;
+        Panel::top("mg-collection-tools")
+            .frame(Frame::new().inner_margin(margin))
+            .show(ui, |ui| run = self.tools(ui, link, layout, changed));
+        if let Some(section) = self.mode.section() {
+            self.admin.ui(ui, link, section, &self.fields);
+            return;
+        }
+        if !self.started {
+            self.load(link);
+        }
+        if run && self.running.is_none() {
+            self.skip = 0;
+            self.count = None;
+            self.load(link);
+        }
+        Panel::bottom("mg-collection-status")
+            .frame(Frame::new().inner_margin(margin))
+            .show(ui, |ui| self.status(ui, link, cx));
+        if let Some(error) = &self.error {
+            let error = error.clone();
+            let p = palette(ui);
+            Panel::bottom("mg-collection-error")
+                .frame(Frame::new().inner_margin(Margin::same(10)))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(tr(error.title)).color(p.error).strong());
+                    ui.label(RichText::new(&error.detail).font(theme::mono()));
+                });
+        }
+        self.panel_ui(ui, link);
+        self.grid(ui, link);
+        self.dialogs(ui, link);
+        self.poll_export(link);
+    }
+
+    /// Top bar. `true` if a run is requested.
+    fn tools(&mut self, ui: &mut Ui, link: &Link, layout: &mut Prefs, changed: &mut bool) -> bool {
+        let mut run = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{}.", self.database)).weak());
+            ui.add_space(-ui.spacing().item_spacing.x);
+            ui.label(RichText::new(&self.collection).strong());
+            if self.view {
+                ui.weak(tr(i18n::MG_VIEW_READONLY));
+            }
+            ui.separator();
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (mode, label) in [
+                (Mode::Find, i18n::MG_FIND),
+                (Mode::Aggregate, i18n::MG_AGGREGATE),
+                (Mode::Schema, i18n::MG_SCHEMA),
+                (Mode::Indexes, i18n::MG_INDEXES),
+                (Mode::Validation, i18n::MG_VALIDATION),
+            ] {
+                ui.selectable_value(&mut self.mode, mode, tr(label))
+                    .on_hover_text(tr(i18n::MG_SECTION_HELP));
+            }
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if !self.mode.documents() {
+                return;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for view in DocView::ALL.into_iter().rev() {
+                    let response = ui
+                        .selectable_label(self.doc_view == view, view.label())
+                        .on_hover_text(tr(i18n::MG_VIEW_HELP));
+                    if response.clicked() && self.doc_view != view {
+                        self.doc_view = view;
+                        self.view_changed = Some(view);
+                    }
+                }
+            });
+        });
+        let fields = self.fields.clone();
+        match self.mode {
+            Mode::Find => {
+                ui.horizontal(|ui| {
+                    ui.label(tr(i18n::MG_FILTER));
+                    let set = self.query.options_set();
+                    let options = if set > 0 {
+                        format!("{} ({set})", tr(i18n::MG_OPTIONS))
+                    } else {
+                        tr(i18n::MG_OPTIONS).to_owned()
+                    };
+                    // What's on the right is measured first so the filter takes the rest.
+                    let right = 470.0;
+                    let width = (ui.available_width() - right).max(200.0);
+                    let id = Id::unique(("mg-filter", self.id));
+                    let (_, enter) = self.assist.line(
+                        ui,
+                        id,
+                        Target::Filter,
+                        &mut self.query.filter,
+                        &fields,
+                        "{ \"edad\": { \"$gte\": 30 } }",
+                        width,
+                        tr(i18n::MG_FILTER),
+                    );
+                    run |= enter;
+                    query_bar::info(ui, tr(i18n::MG_HELP_FILTER));
+                    if ui
+                        .selectable_label(self.options_open, options)
+                        .on_hover_text(tr(i18n::MG_OPTIONS_HELP))
+                        .clicked()
+                    {
+                        self.options_open = !self.options_open;
+                    }
+                    if ui
+                        .button(tr(i18n::MG_RESET))
+                        .on_hover_text(tr(i18n::MG_RESET_HELP))
+                        .clicked()
+                    {
+                        self.query = Query::default();
+                        run = true;
+                    }
+                    run |= self.run_buttons(ui, link, layout, changed);
+                });
+                if self.options_open {
+                    ui.add_space(2.0);
+                    // Project and Sort on one row; Collation and Hint on another; the numbers on the
+                    // last. The labels have the same width so they line up.
+                    for row in [&[0usize, 1][..], &[2, 3], &[4, 5, 6]] {
+                        ui.horizontal(|ui| {
+                            for &index in row {
+                                let spec = &query_bar::OPTIONS[index];
+                                let label_width = if index == 0 || index == 2 || index == 4 {
+                                    112.0
+                                } else {
+                                    92.0
+                                };
+                                ui.allocate_ui_with_layout(
+                                    eframe::egui::vec2(label_width, 22.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.set_min_width(label_width);
+                                        ui.label(spec.label);
+                                        query_bar::info(ui, tr(spec.help));
+                                    },
+                                );
+                                let id = Id::unique(("mg-option", self.id, index));
+                                let text = self.query.option_mut(index);
+                                let (target, known): (Target, &[String]) = match spec.target {
+                                    Some(target) => (target, &fields),
+                                    None => (Target::Projection, &[]),
+                                };
+                                // The JSON fields share the width; the numbers are short.
+                                let width = match (row.len(), row.first() == Some(&index)) {
+                                    (2, true) => ((ui.available_width() - 92.0 - 30.0) / 2.0)
+                                        .clamp(140.0, 380.0),
+                                    (2, false) => (ui.available_width() - 12.0).clamp(140.0, 380.0),
+                                    _ => spec.width,
+                                };
+                                let (_, enter) = self.assist.line(
+                                    ui, id, target, text, known, spec.hint, width, spec.label,
+                                );
+                                run |= enter;
+                                ui.add_space(10.0);
+                            }
+                        });
+                    }
+                }
+            }
+            Mode::Aggregate => {
+                ui.horizontal(|ui| {
+                    ui.menu_button(tr(i18n::MG_ADD_STAGE), |ui| {
+                        ui.set_min_width(420.0);
+                        ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                            for (stage, template, help) in STAGES {
+                                // The whole row is the button; the background goes under the text.
+                                let background = ui.painter().add(eframe::egui::Shape::Noop);
+                                let response = ui
+                                    .horizontal(|ui| {
+                                        let key = palette(ui).key;
+                                        ui.allocate_ui_with_layout(
+                                            eframe::egui::vec2(110.0, 22.0),
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(110.0);
+                                                ui.add(
+                                                    eframe::egui::Label::new(
+                                                        RichText::new(*stage)
+                                                            .font(theme::mono())
+                                                            .color(key),
+                                                    )
+                                                    .selectable(false),
+                                                );
+                                            },
+                                        );
+                                        ui.weak(tr(*help));
+                                    })
+                                    .response
+                                    .interact(eframe::egui::Sense::click());
+                                if response.hovered() {
+                                    let shape = eframe::egui::Shape::rect_filled(
+                                        response.rect.expand(2.0),
+                                        theme::RADIUS,
+                                        palette(ui).hover,
+                                    );
+                                    ui.painter().set(background, shape);
+                                }
+                                if response.clicked() {
+                                    self.pipeline.text =
+                                        add_stage(&self.pipeline.text, stage, template);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    })
+                    .response
+                    .on_hover_text(tr(i18n::MG_ADD_STAGE_HELP));
+                    run |= self.run_buttons(ui, link, layout, changed);
+                });
+                let id = Id::unique(("mg-pipeline", self.id, ui.scope_id()));
+                let size = eframe::egui::vec2(ui.available_width(), 230.0);
+                ui.allocate_ui(size, |ui| {
+                    ui.set_min_height(size.y);
+                    let out =
+                        self.assist
+                            .editor(ui, id, Target::Pipeline, &mut self.pipeline, &fields);
+                    out.response.widget_info(|| {
+                        WidgetInfo::labeled(Role::MultilineTextInput, true, tr(i18n::MG_AGGREGATE))
+                    });
+                    if out.response.has_focus() {
+                        run |= ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+                    }
+                });
+            }
+            _ => {}
+        }
+        if run {
+            let (key, text) = (self.saved_key(), self.saved_text());
+            layout.remember(&key, &text);
+            *changed = true;
+        }
+        run
+    }
+
+    /// History and Run, to the right of the filter row or the stages. `true` if
+    /// a run is requested.
+    fn run_buttons(
+        &mut self,
+        ui: &mut Ui,
+        link: &Link,
+        layout: &mut Prefs,
+        changed: &mut bool,
+    ) -> bool {
+        let mut run = false;
+        let idle = self.running.is_none();
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if self.running.is_some() && ui.button(tr(i18n::CANCEL)).clicked() {
+                link.send(MongoCmd::Cancel(self.id));
+            }
+            if ui
+                .add_enabled(idle, theme::primary_button(ui, tr(i18n::MG_RUN)))
+                .on_hover_text("Ctrl+Intro")
+                .clicked()
+            {
+                run = true;
+            }
+            // This collection's history and pinned searches, depending on the mode.
+            let key = self.saved_key();
+            let current = self.saved_text();
+            let pick = saved::menu(ui, layout, &key, &current, changed, |text| {
+                match self.mode {
+                    Mode::Find => Query::from_text(text).summary(),
+                    _ => text.split_whitespace().collect::<Vec<_>>().join(" "),
+                }
+            });
+            if let Some(Pick::Load(text)) = pick {
+                match self.mode {
+                    Mode::Find => {
+                        self.query = Query::from_text(&text);
+                        self.options_open |= self.query.options_set() > 0;
+                    }
+                    _ => self.pipeline.text = text,
+                }
+                run = true;
+            }
+            ui.separator();
+        });
+        run
+    }
+
+    /// Where this collection's history is kept.
+    fn saved_key(&self) -> String {
+        let mode = match self.mode {
+            Mode::Find => "find",
+            _ => "aggregate",
+        };
+        format!("mongo.{mode}/{}.{}", self.database, self.collection)
+    }
+
+    /// What is kept in the history: the whole search or the aggregation.
+    fn saved_text(&self) -> String {
+        match self.mode {
+            Mode::Find if self.query == Query::default() => String::new(),
+            Mode::Find => self.query.to_text(),
+            Mode::Aggregate => self.pipeline.text.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn status(&mut self, ui: &mut Ui, link: &Link, cx: &AppCx) {
+        let idle = self.running.is_none();
+        let p = palette(ui);
+        ui.horizontal(|ui| {
+            let shown = self.page.as_ref().map_or(0, |pg| pg.docs.len());
+            let more = self.page.as_ref().is_some_and(|pg| pg.more);
+            if ui
+                .add_enabled(idle && self.skip > 0, Button::new("<"))
+                .on_hover_text(tr(i18n::PREVIOUS_PAGE))
+                .clicked()
+            {
+                self.skip = self.skip.saturating_sub(self.page_size as u64);
+                self.load(link);
+            }
+            let first = self.skip as usize;
+            ui.label(format!(
+                "{}-{}",
+                number(first + usize::from(shown > 0)),
+                number(first + shown)
+            ));
+            if ui
+                .add_enabled(idle && more, Button::new(">"))
+                .on_hover_text(tr(i18n::NEXT_PAGE))
+                .clicked()
+            {
+                self.skip += self.page_size as u64;
+                self.load(link);
+            }
+            let mut size = self.page_size;
+            ComboBox::from_id_salt(("mg-page-size", self.id))
+                .selected_text(format!("{} / {}", number(size), tr(i18n::PAGE)))
+                .show_ui(ui, |ui| {
+                    for option in PAGE_SIZES {
+                        ui.selectable_value(&mut size, option, number(option));
+                    }
+                });
+            if size != self.page_size && idle {
+                self.page_size = size;
+                self.skip = 0;
+                self.load(link);
+            }
+            ui.separator();
+            if let Some(count) = self.count {
+                ui.label(i18n::count(count as usize, i18n::MG_DOC_ONE, i18n::MG_DOCS));
+            } else if self.mode == Mode::Find
+                && ui
+                    .add_enabled(idle, Button::new(tr(i18n::COUNT_ROWS)))
+                    .on_hover_text(tr(i18n::MG_COUNT_HELP))
+                    .clicked()
+            {
+                match self.find(0, 0) {
+                    Ok(find) => {
+                        let find = Box::new(find);
+                        self.send(link, Work::Count, |tab, run| MongoCmd::Count {
+                            tab,
+                            run,
+                            find,
+                        });
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            if let Some(page) = &self.page {
+                ui.weak(super::elapsed(page.elapsed));
+            }
+            if let Some((_, work, since)) = self.running {
+                ui.add(Spinner::new().size(14.0));
+                ui.weak(format!("{:.1} s", since.elapsed().as_secs_f32()));
+                if work == Work::Export {
+                    ui.weak(format!(
+                        "{} {}",
+                        tr(i18n::EXPORTING),
+                        number(self.exported as usize)
+                    ));
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
+            if let Some((text, error)) = &self.notice {
+                ui.colored_label(if *error { p.error } else { p.ok }, text);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let exportable = idle && self.choosing.is_none();
+                if ui
+                    .add_enabled(exportable, Button::new(tr(i18n::EXPORT)))
+                    .on_hover_text(tr(i18n::MG_EXPORT_HELP))
+                    .clicked()
+                {
+                    self.choosing = Some(choose_file(cx, &self.collection));
+                }
+                if self.editable()
+                    && ui
+                        .add_enabled(idle, Button::new(tr(i18n::MG_NEW_DOC)))
+                        .clicked()
+                {
+                    self.editing = Some(Editing {
+                        original: None,
+                        editor: CodeEditor::new("{\n  \n}".into(), highlight_json),
+                        error: None,
+                    });
+                }
+            });
+        });
+    }
+
+    fn grid(&mut self, ui: &mut Ui, link: &Link) {
+        let Some(page) = &self.page else {
+            if self.running.is_some() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(20.0);
+                    ui.add(Spinner::new());
+                });
+            }
+            return;
+        };
+        if page.docs.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(20.0);
+                ui.weak(tr(i18n::MG_NO_DOCS));
+            });
+            return;
+        }
+        if self.doc_view != DocView::Table {
+            let id = Id::unique(("mg-cards", self.id, ui.scope_id()));
+            let editable = self.editable() && self.running.is_none();
+            let action = self
+                .cards
+                .show(ui, id, page, self.page_run, self.doc_view, editable);
+            if let Some(action) = action {
+                self.card_action(ui, link, action);
+            }
+            return;
+        }
+        if self.widths_for != Some(self.page_run) {
+            self.widths = widths(page, ui);
+            self.widths_for = Some(self.page_run);
+            self.table = TableState::default();
+        }
+        let id = Id::unique(("mg-docs", self.id, ui.scope_id()));
+        let source = DocRows { page };
+        let event = self.table.show(ui, id, &mut self.widths, None, &source);
+        if let Some(TableEvent::Open { row, .. }) = event {
+            self.open(link, row);
+        }
+    }
+
+    fn card_action(&mut self, ui: &Ui, link: &Link, action: CardAction) {
+        let doc = |row: usize| self.page.as_ref().and_then(|p| p.docs.get(row)).cloned();
+        match action {
+            CardAction::Open(row) => self.open(link, row),
+            CardAction::Copy(row) => {
+                if let Some(document) = doc(row) {
+                    ui.ctx().copy_text(docs::pretty(&document));
+                    self.notice = Some((tr(i18n::MG_COPIED).to_owned(), false));
+                }
+            }
+            CardAction::Edit(row) => {
+                if let Some(document) = doc(row) {
+                    self.edit(document);
+                }
+            }
+            CardAction::Clone(row) => {
+                if let Some(document) = doc(row) {
+                    self.editing = Some(Editing {
+                        original: None,
+                        editor: CodeEditor::new(
+                            super::docview::clone_text(&document),
+                            highlight_json,
+                        ),
+                        error: None,
+                    });
+                }
+            }
+            CardAction::Delete(row) => {
+                if let Some(document) = doc(row) {
+                    self.ask_delete(document);
+                }
+            }
+        }
+    }
+
+    fn edit(&mut self, document: Arc<Document>) {
+        self.editing = Some(Editing {
+            editor: CodeEditor::new(docs::pretty(&document), highlight_json),
+            original: Some(document),
+            error: None,
+        });
+    }
+
+    fn ask_delete(&mut self, document: Arc<Document>) {
+        let confirm = Confirm::new(
+            tr(i18n::MG_DELETE_TITLE),
+            tr(i18n::MG_DELETE_BODY),
+            tr(i18n::MG_DELETE_DOC),
+        )
+        .code(docs::pretty(&document));
+        self.deleting = Some((confirm, document));
+    }
+
+    /// Opens a document in the panel on the right.
+    pub fn open(&mut self, link: &Link, row: usize) {
+        let Some(document) = self.page.as_ref().and_then(|p| p.docs.get(row)) else {
+            return;
+        };
+        let ticket = (self.id << 32) | self.next_ticket;
+        self.next_ticket += 1;
+        link.send(MongoCmd::Inspect {
+            ticket,
+            document: Arc::clone(document),
+        });
+        self.panel = Some(DocPanel {
+            ticket,
+            row,
+            viewer: None,
+        });
+    }
+
+    fn panel_ui(&mut self, ui: &mut Ui, link: &Link) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        let document = self
+            .page
+            .as_ref()
+            .and_then(|p| p.docs.get(panel.row))
+            .cloned();
+        let editable = !self.view && !self.read_only && self.running.is_none();
+        let width = ui.available_width();
+        let (mut close, mut edit, mut delete) = (false, false, false);
+        Panel::right("mg-doc-panel")
+            .resizable(true)
+            .default_size(width * 0.4)
+            .size_range(220.0..=(width - 200.0).max(220.0))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.horizontal(|ui| {
+                    let id = document
+                        .as_ref()
+                        .and_then(|d| d.get("_id"))
+                        .map(docs::cell)
+                        .unwrap_or_default();
+                    ui.label(RichText::new(format!("_id {id}")).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = ui.button(tr(i18n::CLOSE)).clicked();
+                        if editable && document.as_ref().is_some_and(|d| d.contains_key("_id")) {
+                            delete = ui.button(tr(i18n::MG_DELETE_DOC)).clicked();
+                            edit = ui.button(tr(i18n::MG_EDIT_DOC)).clicked();
+                        }
+                    });
+                });
+                match &mut panel.viewer {
+                    Some(viewer) => viewer.show(ui, Id::unique(("mg-doc", panel.ticket))),
+                    None => {
+                        ui.centered_and_justified(|ui| ui.add(Spinner::new()));
+                    }
+                }
+            });
+        let _ = link;
+        if close {
+            self.panel = None;
+        } else if let Some(document) = document {
+            if edit {
+                self.edit(document);
+            } else if delete {
+                self.ask_delete(document);
+            }
+        }
+    }
+
+    fn dialogs(&mut self, ui: &Ui, link: &Link) {
+        if let Some((confirm, document)) = &mut self.deleting {
+            match confirm.show(ui.ctx()) {
+                Some(true) => {
+                    let original = Arc::clone(document);
+                    self.deleting = None;
+                    let (database, collection) = (self.database.clone(), self.collection.clone());
+                    self.send(link, Work::Write, |tab, run| MongoCmd::Delete {
+                        tab,
+                        run,
+                        database,
+                        collection,
+                        original,
+                    });
+                }
+                Some(false) => self.deleting = None,
+                None => {}
+            }
+        }
+        let busy = self.running.is_some();
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let p = palette(ui);
+        let mut answer = None;
+        let title = if editing.original.is_some() {
+            tr(i18n::MG_EDIT_DOC)
+        } else {
+            tr(i18n::MG_NEW_DOC)
+        };
+        let modal = dialog(ui.ctx(), "mg-edit-doc").show(ui.ctx(), |ui| {
+            ui.set_width(560.0);
+            ui.heading(title);
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                let out = editing
+                    .editor
+                    .show(ui, Id::unique(("mg-doc-editor", self.id)));
+                out.response
+                    .widget_info(|| WidgetInfo::labeled(Role::MultilineTextInput, true, title));
+            });
+            if let Some(e) = &editing.error {
+                ui.colored_label(p.error, tr(e.title));
+                if !e.detail.is_empty() {
+                    ui.label(RichText::new(&e.detail).small());
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!busy, theme::primary_button(ui, tr(i18n::SAVE)))
+                    .clicked()
+                {
+                    answer = Some(true);
+                }
+                if ui.button(tr(i18n::CANCEL)).clicked() {
+                    answer = Some(false);
+                }
+                if busy {
+                    ui.add(Spinner::new().size(14.0));
+                }
+            });
+        });
+        if answer.is_none() && modal.should_close() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => match docs::parse(&editing.editor.text) {
+                Ok(document) => {
+                    let original = editing.original.clone();
+                    editing.error = None;
+                    let (database, collection) = (self.database.clone(), self.collection.clone());
+                    self.send(link, Work::Write, |tab, run| match original {
+                        Some(original) => MongoCmd::Replace {
+                            tab,
+                            run,
+                            database,
+                            collection,
+                            original,
+                            document,
+                        },
+                        None => MongoCmd::Insert {
+                            tab,
+                            run,
+                            database,
+                            collection,
+                            document,
+                        },
+                    });
+                    // The server's error, if there is one, goes back to the dialog.
+                    self.error = None;
+                }
+                Err(e) => editing.error = Some(e),
+            },
+            Some(false) => self.editing = None,
+            None => {}
+        }
+    }
+
+    fn poll_export(&mut self, link: &Link) {
+        let Some(answer) = &mut self.choosing else {
+            return;
+        };
+        let path = match answer.try_recv() {
+            Ok(path) => path,
+            Err(oneshot::error::TryRecvError::Empty) => return,
+            Err(_) => None,
+        };
+        self.choosing = None;
+        let Some(path) = path else { return };
+        if self.running.is_some() {
+            return;
+        }
+        match self.source(0, 0) {
+            Ok(source) => {
+                self.exported = 0;
+                self.notice = None;
+                self.send(link, Work::Export, |tab, run| MongoCmd::Export {
+                    tab,
+                    run,
+                    source,
+                    path,
+                });
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn debug(&self) -> String {
+        format!(
+            "error {:?} notice {:?} dialog {:?} {:?} running {}",
+            self.error,
+            self.notice,
+            self.editing.as_ref().map(|e| e.editor.text.clone()),
+            self.editing.as_ref().map(|e| e.error.clone()),
+            self.running.is_some()
+        )
+    }
+
+    #[cfg(test)]
+    pub fn set_filter(&mut self, text: &str) {
+        self.query.filter = text.to_owned();
+    }
+
+    #[cfg(test)]
+    pub fn page(&self) -> Option<&Page> {
+        self.page.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn edit_text(&mut self, text: &str) {
+        if let Some(editing) = &mut self.editing {
+            editing.editor.text = text.to_owned();
+        }
+    }
+}
+
+/// Save dialog in the background.
+fn choose_file(cx: &AppCx, collection: &str) -> oneshot::Receiver<Option<PathBuf>> {
+    let (tx, rx) = oneshot::channel();
+    let waker = cx.waker.clone();
+    let name = format!("{collection}.json");
+    cx.runtime.spawn(async move {
+        let file = rfd::AsyncFileDialog::new()
+            .set_file_name(name)
+            .add_filter("JSON", &["json"])
+            .save_file()
+            .await;
+        let _ = tx.send(file.map(|f| f.path().to_owned()));
+        waker();
+    });
+    rx
+}
+
+fn widths(page: &Page, ui: &Ui) -> Vec<Column> {
+    let char_width = ui
+        .fonts_mut(|f| f.glyph_width(&theme::body(), '0'))
+        .max(6.0);
+    page.columns
+        .iter()
+        .enumerate()
+        .map(|(c, name)| {
+            let longest = page
+                .cells
+                .iter()
+                .take(200)
+                .filter_map(|r| r.get(c)?.as_deref())
+                .map(|v| v.chars().take(60).count())
+                .max()
+                .unwrap_or(4)
+                .max(name.chars().count() + 2);
+            Column {
+                title: name.clone(),
+                detail: String::new(),
+                width: (longest as f32 * char_width + 20.0).clamp(60.0, 420.0),
+                align_right: page.numeric.get(c).copied().unwrap_or(false),
+            }
+        })
+        .collect()
+}
+
+struct DocRows<'a> {
+    page: &'a Page,
+}
+
+impl TableSource for DocRows<'_> {
+    fn rows(&self) -> usize {
+        self.page.cells.len()
+    }
+
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+        let value = self.page.cells.get(row).and_then(|r| r.get(column));
+        match value {
+            Some(Some(text)) => Cell {
+                text: crate::modules::postgres::one_line(text),
+                kind: if self.page.numeric.get(column).copied().unwrap_or(false) {
+                    CellKind::Number
+                } else {
+                    CellKind::Text
+                },
+            },
+            // The field isn't in this document.
+            _ => Cell {
+                text: "".into(),
+                kind: CellKind::Null,
+            },
+        }
+    }
+
+    fn copy_text(&self, row: usize, column: usize) -> String {
+        let Some(doc) = self.page.docs.get(row) else {
+            return String::new();
+        };
+        let Some(name) = self.page.columns.get(column) else {
+            return String::new();
+        };
+        match doc.get(name) {
+            Some(thunderdb_mongo::bson::Bson::String(s)) => s.clone(),
+            Some(value) => {
+                serde_json::to_string(&value.clone().into_relaxed_extjson()).unwrap_or_default()
+            }
+            None => String::new(),
+        }
+    }
+}
+
+/// Appends a stage at the end of the pipeline. `template` is the stage's value; `|` marks where
+/// the cursor would go, and is removed.
+fn add_stage(pipeline: &str, stage: &str, template: &str) -> String {
+    let stage = format!("{{ \"{stage}\": {} }}", template.replace('|', ""));
+    let trimmed = pipeline.trim_end();
+    match trimmed.strip_suffix(']') {
+        Some(body) => {
+            let body = body.trim_end();
+            let separator = if body.ends_with('[') { "" } else { "," };
+            format!("{body}{separator}\n  {stage}\n]")
+        }
+        None if trimmed.is_empty() => format!("[\n  {stage}\n]"),
+        None => format!("{trimmed},\n  {stage}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_stage;
+
+    #[test]
+    fn stages_are_appended_to_the_pipeline() {
+        assert_eq!(add_stage("", "$limit", "|10"), "[\n  { \"$limit\": 10 }\n]");
+        assert_eq!(
+            add_stage("[]", "$limit", "10"),
+            "[\n  { \"$limit\": 10 }\n]"
+        );
+        assert_eq!(
+            add_stage("[\n  { \"$match\": {} }\n]\n", "$count", "\"total|\""),
+            "[\n  { \"$match\": {} },\n  { \"$count\": \"total\" }\n]"
+        );
+    }
+}
