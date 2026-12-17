@@ -112,10 +112,10 @@ without the GPU; 60 fps leaves 16.6 ms per frame.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img alt="ThunderDB's Redis memory analysis of a database with 1,000,006 keys: the largest keys, and memory grouped by type and by prefix" src="docs/readme/thunderdb-redis.png" width="100%">
+      <img alt="ThunderDB's Redis key explorer on a database with 1,000,006 keys, filtered on the server to the 12,500 hashes whose name contains usuarios:es, with one of them open" src="docs/readme/thunderdb-redis.png" width="100%">
     </td>
     <td width="50%" valign="top">
-      <img alt="ThunderDB showing a MongoDB collection with a filter, each document drawn as a tree, and the Aggregation, Schema, Indexes and Validation tabs" src="docs/readme/thunderdb-mongo.png" width="100%">
+      <img alt="ThunderDB showing a MongoDB collection filtered with three conditions chosen from lists (city, age and active), 48 matching documents drawn as trees, and the Aggregation, Schema, Indexes and Validation tabs" src="docs/readme/thunderdb-mongo.png" width="100%">
     </td>
   </tr>
 </table>
@@ -156,6 +156,8 @@ expiry of Redis keys. The filter becomes ordinary SQL, a MongoDB filter or a `SC
 "Write query" or "Write pattern" shows it to change by hand. Text is matched as typed: `%`, `_`, `.` or `*` are not
 wildcards. The rows or documents that match are counted by themselves, the last filter of each table and collection
 is remembered, and a right click on a cell filters by its value or excludes it.
+
+<img alt="The data of a PostgreSQL table with five million rows, filtered with three conditions chosen from lists (tipo is equal to compra, creado on or after a date, usuario below 100), 1,120 matching rows counted and one column hidden" src="docs/readme/thunderdb-filters.png" width="100%">
 
 **Tabs.** Several connections open at once, each in its own tab. Drag tabs to reorder them, and open the same collection
 or table more than once to compare.
