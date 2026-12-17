@@ -20,7 +20,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  compilar:
+  build:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -54,9 +54,9 @@ jobs:
           path: target/${{ matrix.target }}/release/thunderdb.exe
           if-no-files-found: error
 
-  empaquetar:
+  package:
     name: package
-    needs: compilar
+    needs: build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,9 +97,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publicar:
+  publish:
     name: create the release (draft)
-    needs: empaquetar
+    needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
