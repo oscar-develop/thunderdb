@@ -967,9 +967,14 @@ mod tests {
         h.run_steps(3);
     }
 
-    /// Centre of the cell of the first row `row` rows below the header `column`.
+    /// Centre of the cell of the first row `row` rows below the header `column`. The header is
+    /// the lowest node with its name: a filter's column selector shows it too.
     fn cell_at(h: &H, column: &str, row: usize) -> egui::Pos2 {
-        let header = h.get_by_label(column).rect();
+        let header = h
+            .query_all_by_label(column)
+            .map(|n| n.rect())
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap();
         egui::pos2(
             header.center().x,
             header.bottom() + 24.0 * row as f32 + 12.0,

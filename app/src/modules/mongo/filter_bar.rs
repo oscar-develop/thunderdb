@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{ComboBox, Key, Label, RichText, Role, ScrollArea, TextEdit, Ui, WidgetInfo};
+use eframe::egui::{Key, Label, RichText, Role, TextEdit, Ui, WidgetInfo};
 use serde::{Deserialize, Serialize};
 use thunderdb_mongo::bson::Bson;
 use thunderdb_mongo::docs::{self, Page};
 use thunderdb_mongo::filter::{self, Class, Condition, Filter, Op};
 
 use crate::i18n::{self, tr};
+use crate::widgets::choice::Choice;
 use crate::widgets::confirm::Confirm;
 use crate::widgets::icons;
 use crate::widgets::wrap;
@@ -296,43 +297,31 @@ fn condition_row(
     } else {
         RichText::new(condition.field.as_str())
     };
-    let combo = ComboBox::from_id_salt(("mg-filter-field", tab, index))
+    let current = fields.iter().position(|field| *field == condition.field);
+    let (response, picked) = Choice::new(("mg-filter-field", tab, index), shown)
         .width(170.0)
-        .height(320.0)
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            if fields.is_empty() {
-                ui.weak(tr(i18n::MG_NO_FIELDS));
-            }
-            ScrollArea::vertical().show(ui, |ui| {
-                for field in fields {
-                    if ui
-                        .selectable_label(condition.field == *field, field)
-                        .clicked()
-                        && condition.field != *field
-                    {
-                        condition.field.clone_from(field);
-                        condition.class = classes.get(field).copied().unwrap_or_default();
-                    }
-                }
-            });
-        });
-    combo
-        .response
-        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::MG_FIELD)));
+        .empty(tr(i18n::MG_NO_FIELDS))
+        .show(ui, fields, current);
+    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::MG_FIELD)));
+    if let Some(field) = picked.map(|i| &fields[i])
+        && condition.field != *field
+    {
+        condition.field.clone_from(field);
+        condition.class = classes.get(field).copied().unwrap_or_default();
+    }
     let class = condition.class;
     let ops = Op::for_class(class);
     if !ops.contains(&condition.op) {
         condition.op = ops[0];
     }
-    ComboBox::from_id_salt(("mg-filter-op", tab, index))
+    let labels: Vec<&str> = ops.iter().map(|op| op_label(*op, class)).collect();
+    let current = ops.iter().position(|op| *op == condition.op);
+    let (_, picked) = Choice::new(("mg-filter-op", tab, index), op_label(condition.op, class))
         .width(130.0)
-        .selected_text(op_label(condition.op, class))
-        .show_ui(ui, |ui| {
-            for op in ops {
-                ui.selectable_value(&mut condition.op, *op, op_label(*op, class));
-            }
-        });
+        .show(ui, &labels, current);
+    if let Some(i) = picked {
+        condition.op = ops[i];
+    }
     let hint = match (condition.op, class) {
         (Op::InList, _) => tr(i18n::LIST_HINT),
         (_, Class::Date) => tr(i18n::MG_DATE_HINT),

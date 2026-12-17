@@ -185,6 +185,7 @@ texts! {
     NO_ITEMS = "No hay elementos", "No hi ha elements", "No items";
     NO_KEYS = "No hay claves", "No hi ha claus", "No keys";
     NO_MESSAGES = "Todavía no ha llegado ningún mensaje", "Encara no ha arribat cap missatge", "No messages yet";
+    NO_MATCHES = "Nada coincide", "No hi ha cap coincidència", "Nothing matches";
     ONLY_FIRST = "Solo se ve el principio:", "Només se'n veu el principi:", "Only the beginning is shown:";
     OPEN = "Abrir", "Obre", "Open";
     OPS_PER_SECOND = "Comandos por segundo", "Ordres per segon", "Commands per second";
@@ -232,6 +233,7 @@ texts! {
     TRANSACTION_WILL_BE_LOST = "Hay una transacción abierta: sus comandos no se ejecutarán.", "Hi ha una transacció oberta: les seves ordres no s'executaran.", "A transaction is open: its commands will not run.";
     TYPE = "Tipo", "Tipus", "Type";
     TYPE_TO_CONFIRM = "Escribe para confirmar:", "Escriu per confirmar:", "Type to confirm:";
+    TYPE_TO_SEARCH = "Escribe para buscar", "Escriu per cercar", "Type to search";
     UNPIN_COLUMN = "Dejar de fijar", "Deixa de fixar", "Unpin";
     UNSUBSCRIBE = "Dejar de escuchar", "Deixa d'escoltar", "Unsubscribe";
     UNSUPPORTED_TYPE = "Este tipo es de un módulo de Redis. Puedes verlo con sus comandos en la consola.", "Aquest tipus és d'un mòdul de Redis. El pots veure amb les seves ordres a la consola.", "This type belongs to a Redis module. You can view it with its commands in the console.";

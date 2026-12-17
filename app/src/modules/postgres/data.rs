@@ -25,6 +25,7 @@ use super::results::{CellViewer, table_columns, value_cell};
 use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
+use crate::widgets::choice;
 use crate::widgets::confirm::Confirm;
 use crate::widgets::icons;
 use crate::widgets::table::{
@@ -1025,32 +1026,33 @@ impl DataTab {
         index: usize,
         condition: &mut Condition,
     ) -> bool {
-        ComboBox::from_id_salt(("pg-filter-column", self.id, index))
-            .width(150.0)
-            .selected_text(condition.column.as_str())
-            .show_ui(ui, |ui| {
-                for column in &meta.columns {
-                    if ui
-                        .selectable_label(condition.column == column.name, &column.name)
-                        .clicked()
-                    {
-                        condition.column.clone_from(&column.name);
-                    }
-                }
-            });
+        let names: Vec<&str> = meta.columns.iter().map(|c| c.name.as_str()).collect();
+        let current = names.iter().position(|name| *name == condition.column);
+        let (_, picked) = choice::Choice::new(
+            ("pg-filter-column", self.id, index),
+            condition.column.as_str(),
+        )
+        .width(150.0)
+        .show(ui, &names, current);
+        if let Some(i) = picked {
+            condition.column.clone_from(&meta.columns[i].name);
+        }
         let class = filter::column_class(meta, &condition.column);
         let ops = Op::for_class(class);
         if !ops.contains(&condition.op) {
             condition.op = ops[0];
         }
-        ComboBox::from_id_salt(("pg-filter-op", self.id, index))
-            .width(130.0)
-            .selected_text(op_label(condition.op, class))
-            .show_ui(ui, |ui| {
-                for op in ops {
-                    ui.selectable_value(&mut condition.op, *op, op_label(*op, class));
-                }
-            });
+        let labels: Vec<&str> = ops.iter().map(|op| op_label(*op, class)).collect();
+        let current = ops.iter().position(|op| *op == condition.op);
+        let (_, picked) = choice::Choice::new(
+            ("pg-filter-op", self.id, index),
+            op_label(condition.op, class),
+        )
+        .width(130.0)
+        .show(ui, &labels, current);
+        if let Some(i) = picked {
+            condition.op = ops[i];
+        }
         let mut enter = false;
         let mut value = |ui: &mut Ui, text: &mut String, hint: &str| {
             let field = ui.add(

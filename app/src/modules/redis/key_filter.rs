@@ -2,10 +2,11 @@
 //! expiry, for those who don't write Redis patterns. The pattern stays one click away, with the
 //! name's pattern already in it.
 
-use eframe::egui::{ComboBox, Key, Label, RichText, Role, TextEdit, Ui, WidgetInfo};
+use eframe::egui::{Key, Label, Response, RichText, Role, TextEdit, Ui, WidgetInfo};
 use thunderdb_redis::filter::{Expiry, KeyFilter, Kind, NameOp, Narrowing};
 
 use crate::i18n::{self, tr};
+use crate::widgets::choice::Choice;
 use crate::widgets::confirm::Confirm;
 
 fn op_label(op: NameOp) -> &'static str {
@@ -142,14 +143,14 @@ impl KeyFilterBar {
     /// `Nombre [operator] [text]`. `true` if Enter was pressed in the text.
     pub fn name(&mut self, ui: &mut Ui) -> bool {
         ui.label(tr(i18n::KEY_NAME));
-        ComboBox::from_id_salt("redis-name-op")
-            .width(120.0)
-            .selected_text(op_label(self.filter.name_op))
-            .show_ui(ui, |ui| {
-                for op in NameOp::ALL {
-                    ui.selectable_value(&mut self.filter.name_op, op, op_label(op));
-                }
-            });
+        pick(
+            ui,
+            "redis-name-op",
+            120.0,
+            &mut self.filter.name_op,
+            &NameOp::ALL,
+            op_label,
+        );
         let field = ui
             .add(
                 TextEdit::singleline(&mut self.filter.name)
@@ -166,35 +167,32 @@ impl KeyFilterBar {
     pub fn narrowing_ui(&mut self, ui: &mut Ui) -> Option<Action> {
         let before = (self.filter.kind, self.expiry, self.unit);
         ui.label(tr(i18n::KEY_TYPE));
-        let shown = self.filter.kind.map_or(tr(i18n::ANY_VALUE), Kind::name);
-        let combo = ComboBox::from_id_salt("redis-key-type")
-            .width(90.0)
-            .height(260.0)
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.filter.kind, None, tr(i18n::ANY_VALUE));
-                for kind in Kind::ALL {
-                    ui.selectable_value(&mut self.filter.kind, Some(kind), kind.name());
-                }
-            });
-        combo
-            .response
-            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::KEY_TYPE)));
+        let kinds: Vec<Option<Kind>> = std::iter::once(None)
+            .chain(Kind::ALL.into_iter().map(Some))
+            .collect();
+        let kind_label = |kind: Option<Kind>| kind.map_or(tr(i18n::ANY_VALUE), Kind::name);
+        pick(
+            ui,
+            "redis-key-type",
+            90.0,
+            &mut self.filter.kind,
+            &kinds,
+            kind_label,
+        )
+        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::KEY_TYPE)));
         ui.label(tr(i18n::KEY_EXPIRY))
             .on_hover_text(tr(i18n::KEY_EXPIRY_HELP));
-        let combo = ComboBox::from_id_salt("redis-key-expiry")
-            .width(140.0)
-            .height(220.0)
-            .selected_text(self.expiry.label())
-            .show_ui(ui, |ui| {
-                for choice in ExpiryChoice::ALL {
-                    ui.selectable_value(&mut self.expiry, choice, choice.label());
-                }
-            });
-        combo
-            .response
-            .on_hover_text(tr(i18n::KEY_EXPIRY_HELP))
-            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::KEY_EXPIRY)));
+        let expiry_label = |choice: ExpiryChoice| choice.label();
+        pick(
+            ui,
+            "redis-key-expiry",
+            140.0,
+            &mut self.expiry,
+            &ExpiryChoice::ALL,
+            expiry_label,
+        )
+        .on_hover_text(tr(i18n::KEY_EXPIRY_HELP))
+        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tr(i18n::KEY_EXPIRY)));
         // A choice that needs an amount starts with one, so it searches at once.
         if self.expiry != before.1 && self.expiry.takes_amount() && self.amount.trim().is_empty() {
             self.amount = "24".into();
@@ -208,14 +206,14 @@ impl KeyFilterBar {
             );
             field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, tr(i18n::VALUE_HINT)));
             enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ComboBox::from_id_salt("redis-key-unit")
-                .width(80.0)
-                .selected_text(self.unit.label())
-                .show_ui(ui, |ui| {
-                    for unit in Unit::ALL {
-                        ui.selectable_value(&mut self.unit, unit, unit.label());
-                    }
-                });
+            pick(
+                ui,
+                "redis-key-unit",
+                80.0,
+                &mut self.unit,
+                &Unit::ALL,
+                |unit| unit.label(),
+            );
             if self.expiry().is_none() {
                 ui.add(Label::new(
                     RichText::new(tr(i18n::INCOMPLETE)).small().weak(),
@@ -254,6 +252,26 @@ impl KeyFilterBar {
             None => false,
         }
     }
+}
+
+/// A searchable list of fixed choices; `value` changes when one is picked.
+fn pick<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    salt: &str,
+    width: f32,
+    value: &mut T,
+    all: &[T],
+    label: impl Fn(T) -> &'static str,
+) -> Response {
+    let labels: Vec<&str> = all.iter().map(|v| label(*v)).collect();
+    let current = all.iter().position(|v| v == value);
+    let (response, picked) = Choice::new(salt, label(*value))
+        .width(width)
+        .show(ui, &labels, current);
+    if let Some(i) = picked {
+        *value = all[i];
+    }
+    response
 }
 
 #[cfg(test)]

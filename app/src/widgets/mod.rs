@@ -1,6 +1,7 @@
 //! Components shared by all the modules.
 
 pub mod autoclose;
+pub mod choice;
 pub mod confirm;
 pub mod console;
 pub mod editor;
