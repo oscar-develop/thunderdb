@@ -20,6 +20,7 @@ use thunderdb_redis::conn::{ServerInfo, Target};
 use thunderdb_redis::detail::{Body, Bytes, Detail, Head, Item, Next, Page};
 use thunderdb_redis::edit::{self, Change};
 use thunderdb_redis::explorer::{KeyType, Meta, ScanState, ScanStatus, Ttl};
+use thunderdb_redis::filter::{Expiry, Kind, Narrowing};
 use thunderdb_redis::keys::{RowKind, Snapshot, ViewMode};
 use thunderdb_redis::ops::After;
 use thunderdb_redis::pubsub::Topic;
@@ -89,9 +90,14 @@ async fn scanned(c: &mut Client, generation: u64) -> (ScanStatus, Arc<Snapshot>)
 }
 
 fn scan(pattern: &str, generation: u64) -> RedisCmd {
+    narrowed(pattern, generation, None, Expiry::Any)
+}
+
+fn narrowed(pattern: &str, generation: u64, kind: Option<Kind>, expiry: Expiry) -> RedisCmd {
     RedisCmd::Scan {
         generation,
         pattern: pattern.into(),
+        narrowing: Narrowing { kind, expiry },
     }
 }
 
@@ -412,6 +418,28 @@ async fn explorer_scans_filters_and_inspects() {
         assert_eq!(scanned(&mut c, 4).await.1.total, 0);
         c.0.send(scan("nada:*", 5));
         assert_eq!(scanned(&mut c, 5).await.1.total, 0);
+
+        // By type, on the server, and by expiry, key by key.
+        let cases = [
+            ("", Some(Kind::Hash), Expiry::Any, 1_000),
+            ("app:usuario:*", Some(Kind::Hash), Expiry::Any, 1_000),
+            ("app:sesion:*", Some(Kind::Hash), Expiry::Any, 0),
+            ("", None, Expiry::Within(3_600), 1_000),
+            ("", None, Expiry::Within(60), 0),
+            ("", None, Expiry::Beyond(60), 1_000),
+            ("", Some(Kind::String), Expiry::Never, 10_001),
+            ("", None, Expiry::Never, 15_001),
+            // An exact name is checked on its own.
+            ("suelta", Some(Kind::String), Expiry::Never, 1),
+            ("suelta", Some(Kind::Hash), Expiry::Any, 0),
+            ("suelta", None, Expiry::Expires, 0),
+        ];
+        for (generation, (pattern, kind, expiry, total)) in (100..).zip(cases) {
+            c.0.send(narrowed(pattern, generation, kind, expiry));
+            let (status, s) = scanned(&mut c, generation).await;
+            assert_eq!(status.state, ScanState::Done);
+            assert_eq!(s.total, total, "{port} {pattern} {kind:?} {expiry:?}");
+        }
 
         // One of each type, one that expires and one that doesn't exist.
         let keys = (1..=8).map(|i| {

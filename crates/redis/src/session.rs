@@ -19,6 +19,7 @@ use crate::edit::Change;
 use crate::explorer::{
     IndexJob, Inspector, MetaReply, QuickJob, ScanJob, ScanStatus, Scanner, run_index,
 };
+use crate::filter::Narrowing;
 use crate::info::Report;
 use crate::keys::{Snapshot, ViewMode, Viewpoint};
 use crate::memory::{self, MemoryReport, SlowEntry};
@@ -40,6 +41,8 @@ pub enum RedisCmd {
     Scan {
         generation: u64,
         pattern: String,
+        /// Type and expiry the keys must have, besides matching the pattern.
+        narrowing: Narrowing,
     },
     StopScan,
     ResumeScan,
@@ -218,12 +221,14 @@ async fn run(
             RedisCmd::Scan {
                 generation,
                 pattern,
+                narrowing,
             } => {
                 let token = slots.begin(Slot::Scan);
                 let job = ScanJob::Start {
                     id,
                     generation,
                     pattern,
+                    narrowing,
                     token,
                 };
                 scans.send(job).is_ok()

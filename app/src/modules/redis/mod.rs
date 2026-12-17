@@ -2,6 +2,7 @@
 
 mod detail;
 mod forms;
+mod key_filter;
 mod keys;
 mod pubsub;
 mod server;

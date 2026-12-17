@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::conn::{self, Target};
+use crate::filter::{Expiry, Narrowing};
 use crate::info::Report;
 use crate::keys::{Block, Index, ViewMode, Viewpoint};
 use crate::lane::{Fault, Lane, TIMED_OUT};
@@ -97,6 +98,7 @@ pub(crate) enum ScanJob {
         id: RequestId,
         generation: u64,
         pattern: String,
+        narrowing: Narrowing,
         token: CancellationToken,
     },
     Resume {
@@ -148,6 +150,7 @@ pub(crate) struct Scanner {
     conn: Option<MultiplexedConnection>,
     cursor: Vec<u8>,
     pattern: String,
+    narrowing: Narrowing,
     status: ScanStatus,
     found: u64,
     /// Keys at which it stops; it goes up every time it continues.
@@ -164,6 +167,7 @@ impl Scanner {
             conn: None,
             cursor: Vec::new(),
             pattern: String::new(),
+            narrowing: Narrowing::default(),
             status: ScanStatus::default(),
             found: 0,
         }
@@ -176,11 +180,13 @@ impl Scanner {
                     id,
                     generation,
                     pattern,
+                    narrowing,
                     token,
                 } => {
                     self.cursor = b"0".to_vec();
-                    let clear = pattern != self.pattern;
+                    let clear = pattern != self.pattern || narrowing != self.narrowing;
                     self.pattern = pattern;
+                    self.narrowing = narrowing;
                     self.found = 0;
                     self.limit = self.target.scan_limit;
                     self.status = ScanStatus {
@@ -294,7 +300,7 @@ impl Scanner {
                 keys.push(self.pattern.as_bytes());
             }
             self.cursor = b"0".to_vec();
-            return Ok(keys);
+            return self.narrow(&mut conn, keys, true).await;
         }
         let mut command = redis::cmd("SCAN");
         command.arg(self.cursor.as_slice());
@@ -302,6 +308,9 @@ impl Scanner {
             command.arg("MATCH").arg(&self.pattern);
         }
         command.arg("COUNT").arg(COUNT);
+        if let Some(kind) = self.narrowing.kind {
+            command.arg("TYPE").arg(kind.name());
+        }
         let reply = self.call(&mut conn, &command).await?;
         let Some((cursor, found)) = scan_reply(reply) else {
             return Err(UiError::new(SCAN_FAILED, "SCAN"));
@@ -316,7 +325,54 @@ impl Scanner {
         if let Some(size) = self.status.database_size {
             self.status.visited = self.status.visited.min(size);
         }
-        Ok(keys)
+        self.narrow(&mut conn, keys, false).await
+    }
+
+    /// The keys that have the type and the expiry asked for. `exact`: the name wasn't walked with
+    /// SCAN, so its type has to be checked too.
+    async fn narrow(
+        &self,
+        conn: &mut MultiplexedConnection,
+        keys: Block,
+        exact: bool,
+    ) -> Result<Block, UiError> {
+        let kind = self.narrowing.kind.filter(|_| exact);
+        let expiry = self.narrowing.expiry;
+        if keys.is_empty() || (kind.is_none() && expiry == Expiry::Any) {
+            return Ok(keys);
+        }
+        let mut pipe = Pipeline::new();
+        for key in keys.iter() {
+            if kind.is_some() {
+                pipe.cmd("TYPE").arg(key);
+            }
+            pipe.cmd("PTTL").arg(key);
+        }
+        let limit = self.target.command_timeout;
+        let sending = conn.send_packed_commands(&pipe, 0, pipe.len());
+        let replies = match tokio::time::timeout(limit, sending).await {
+            Ok(Ok(replies)) => replies,
+            Ok(Err(e)) => return Err(UiError::new(SCAN_FAILED, error_text(&e))),
+            Err(_) => return Err(UiError::new(TIMED_OUT, format!("{} s", limit.as_secs()))),
+        };
+        let per_key = if kind.is_some() { 2 } else { 1 };
+        let mut kept = Block::default();
+        for (key, replies) in keys.iter().zip(replies.chunks(per_key)) {
+            let type_ok = match (kind, replies.first()) {
+                (None, _) => true,
+                (Some(kind), Some(Value::SimpleString(name))) => name == kind.name(),
+                (Some(kind), Some(Value::BulkString(name))) => name == kind.name().as_bytes(),
+                _ => false,
+            };
+            let pttl = match replies.last() {
+                Some(Value::Int(n)) => *n,
+                _ => -2,
+            };
+            if type_ok && expiry.keeps(pttl) {
+                kept.push(key);
+            }
+        }
+        Ok(kept)
     }
 
     async fn call(

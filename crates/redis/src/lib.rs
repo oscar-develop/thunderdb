@@ -7,6 +7,7 @@ mod console;
 pub mod detail;
 pub mod edit;
 pub mod explorer;
+pub mod filter;
 pub mod info;
 pub mod keys;
 mod lane;

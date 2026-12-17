@@ -17,6 +17,7 @@ use thunderdb_redis::ops::DeleteStatus;
 use thunderdb_redis::session::{RedisCmd, RedisEvt};
 
 use super::detail::DetailView;
+use super::key_filter::{Action, KeyFilterBar};
 use crate::i18n::{self, count, number, tr};
 use crate::theme::{Palette, palette};
 use crate::widgets::confirm::Confirm;
@@ -35,6 +36,8 @@ pub struct KeysView {
     /// The selection is a key or a branch, not a row number: rows move.
     selected: Option<RowRef>,
     pattern: String,
+    /// The name, type and expiry chosen without writing the pattern.
+    bar: KeyFilterBar,
     filter: String,
     generation: u64,
     status: ScanStatus,
@@ -62,6 +65,7 @@ impl KeysView {
             list: ListState::default(),
             selected: None,
             pattern: String::new(),
+            bar: KeyFilterBar::default(),
             filter: String::new(),
             generation: 0,
             status: ScanStatus::default(),
@@ -72,6 +76,9 @@ impl KeysView {
     }
 
     pub fn scan(&mut self, link: &Link) {
+        if self.bar.visual {
+            self.pattern = self.bar.filter.pattern();
+        }
         self.generation += 1;
         self.status = ScanStatus {
             generation: self.generation,
@@ -81,6 +88,7 @@ impl KeysView {
         link.send(RedisCmd::Scan {
             generation: self.generation,
             pattern: self.pattern.trim().to_owned(),
+            narrowing: self.bar.narrowing(),
         });
     }
 
@@ -177,6 +185,15 @@ impl KeysView {
         if let Some(key) = self.detail.touched.take() {
             self.forget_meta(&key);
         }
+        if let Some(confirm) = &mut self.bar.leave
+            && let Some(accepted) = confirm.show(ui.ctx())
+        {
+            self.bar.leave = None;
+            if accepted {
+                self.bar.visual = true;
+                self.scan(link);
+            }
+        }
         if let Some((confirm, ..)) = &mut self.confirm
             && let Some(accepted) = confirm.show(ui.ctx())
             && let Some((_, snapshot, row)) = self.confirm.take()
@@ -222,32 +239,26 @@ impl KeysView {
     }
 
     fn search(&mut self, ui: &mut Ui, link: &Link) {
+        let mut action = None;
         ui.horizontal(|ui| {
-            let pattern = ui
-                .add(
-                    TextEdit::singleline(&mut self.pattern)
-                        .hint_text(tr(i18n::KEY_PATTERN))
-                        .desired_width(230.0),
-                )
-                .on_hover_text(tr(i18n::KEY_PATTERN_HELP));
-            let enter = pattern.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.button(tr(i18n::SEARCH)).clicked() || enter {
-                self.scan(link);
-            }
-            if !self.read_only && ui.button(tr(i18n::NEW_KEY)).clicked() {
-                self.detail.create();
-            }
+            let enter = if self.bar.visual {
+                self.bar.name(ui)
+            } else {
+                let pattern = ui
+                    .add(
+                        TextEdit::singleline(&mut self.pattern)
+                            .hint_text(tr(i18n::KEY_PATTERN))
+                            .desired_width(230.0),
+                    )
+                    .on_hover_text(tr(i18n::KEY_PATTERN_HELP));
+                pattern.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+            };
             ui.separator();
-            let filter = ui
-                .add(
-                    TextEdit::singleline(&mut self.filter)
-                        .hint_text(tr(i18n::KEY_FILTER))
-                        .desired_width(230.0),
-                )
-                .on_hover_text(tr(i18n::KEY_FILTER_HELP));
-            if filter.changed() {
-                link.send(RedisCmd::SetFilter(self.filter.clone()));
+            action = self.bar.narrowing_ui(ui);
+            if ui.button(tr(i18n::SEARCH)).clicked() || enter {
+                action = Some(Action::Search);
             }
+            action = action.or(self.bar.switch_link(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (mode, name) in [
                     (ViewMode::List, i18n::VIEW_LIST),
@@ -259,6 +270,40 @@ impl KeysView {
                     }
                 }
             });
+        });
+        match action {
+            Some(Action::Search) => self.scan(link),
+            Some(Action::ToPattern) => {
+                self.pattern = self.bar.filter.pattern();
+                self.bar.visual = false;
+            }
+            Some(Action::ToVisual) if !self.bar.take_pattern(&self.pattern) => {
+                self.bar.leave = Some(Confirm::new(
+                    tr(i18n::LEAVE_SQL_TITLE),
+                    tr(i18n::LEAVE_PATTERN_BODY),
+                    tr(i18n::LEAVE_SQL),
+                ));
+            }
+            Some(Action::ToVisual) => {}
+            None => {}
+        }
+        ui.horizontal(|ui| {
+            if !self.read_only && ui.button(tr(i18n::NEW_KEY)).clicked() {
+                self.detail.create();
+            }
+            if !self.read_only {
+                ui.separator();
+            }
+            let filter = ui
+                .add(
+                    TextEdit::singleline(&mut self.filter)
+                        .hint_text(tr(i18n::KEY_FILTER))
+                        .desired_width(230.0),
+                )
+                .on_hover_text(tr(i18n::KEY_FILTER_HELP));
+            if filter.changed() {
+                link.send(RedisCmd::SetFilter(self.filter.clone()));
+            }
         });
     }
 
@@ -336,10 +381,13 @@ impl KeysView {
     }
 
     fn empty(&self, ui: &mut Ui) {
+        let narrowed = self.bar.narrowing() != Default::default();
         let text = if self.snapshot.total > 0 {
             i18n::NO_FILTER_RESULTS
         } else if matches!(self.status.state, ScanState::Running) {
             i18n::SEARCHING
+        } else if narrowed || (self.bar.visual && !self.pattern.is_empty()) {
+            i18n::NO_MATCHING_KEYS
         } else if thunderdb_redis::explorer::is_glob(self.pattern.trim()) {
             i18n::NO_KEYS
         } else {
@@ -541,6 +589,7 @@ pub fn remaining(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::accesskit::Role;
     use eframe::egui::{Pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
@@ -630,7 +679,8 @@ mod tests {
                 (view, link),
             );
         h.run_steps(2);
-        let at = Pos2::new(300.0, 52.0);
+        // The first row, below the two rows of the search.
+        let at = Pos2::new(300.0, 82.0);
         h.hover_at(at);
         for pressed in [true, false] {
             h.event(eframe::egui::Event::PointerButton {
@@ -661,6 +711,116 @@ mod tests {
         assert_eq!(deletes.count(), 1);
     }
 
+    /// The scans sent so far: pattern and narrowing.
+    fn scans(
+        worker: &mut thunderdb_core::link::WorkerLink<RedisCmd, RedisEvt>,
+    ) -> Vec<(String, thunderdb_redis::filter::Narrowing)> {
+        std::iter::from_fn(|| worker.try_recv())
+            .filter_map(|r| match r.cmd {
+                RedisCmd::Scan {
+                    pattern, narrowing, ..
+                } => Some((pattern, narrowing)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_key_filter_searches_by_name_type_and_expiry() {
+        use super::super::key_filter::ExpiryChoice;
+        use thunderdb_redis::filter::{Expiry, Kind, NameOp, Narrowing};
+        let view = KeysView::new(Arc::new(Viewpoint::default()), false);
+        let (link, mut worker) = link::<RedisCmd, RedisEvt>(32, Arc::new(|| {}));
+        let mut h = Harness::builder()
+            .with_size(vec2(1300.0, 800.0))
+            .build_ui_state(
+                |ui, (view, link): &mut State| {
+                    view.ui(ui, link);
+                    view.dialogs(ui, link);
+                },
+                (view, link),
+            );
+        h.run_steps(2);
+
+        // A name with special characters, which match themselves.
+        let name = h.get_by_role_and_label(Role::TextInput, tr(i18n::KEY_NAME));
+        name.focus();
+        name.type_text("user:*");
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::SEARCH)).click();
+        h.run_steps(2);
+        assert_eq!(
+            scans(&mut worker),
+            [(r"*user:\**".to_owned(), Narrowing::default())]
+        );
+
+        // Choosing the type searches at once.
+        h.get_by_role_and_label(Role::ComboBox, tr(i18n::KEY_TYPE))
+            .click();
+        h.run_steps(2);
+        h.get_by_label("hash").click();
+        h.run_steps(2);
+        let hash = Narrowing {
+            kind: Some(Kind::Hash),
+            expiry: Expiry::Any,
+        };
+        assert_eq!(
+            scans(&mut worker),
+            [(r"*user:\**".to_owned(), hash.clone())]
+        );
+
+        // An expiry with an amount waits for it.
+        h.state_mut().0.bar.expiry = ExpiryChoice::Within;
+        h.run_steps(2);
+        assert!(scans(&mut worker).is_empty());
+        h.get_by_label(tr(i18n::INCOMPLETE));
+        let amount = h.get_by_label(tr(i18n::VALUE_HINT));
+        amount.focus();
+        amount.type_text("5");
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        let soon = Narrowing {
+            kind: Some(Kind::Hash),
+            expiry: Expiry::Within(18_000),
+        };
+        assert_eq!(
+            scans(&mut worker),
+            [(r"*user:\**".to_owned(), soon.clone())]
+        );
+
+        // The pattern of the name, written by hand. Type and expiry stay.
+        h.get_by_label(tr(i18n::WRITE_PATTERN)).click();
+        h.run_steps(2);
+        assert!(!h.state().0.bar.visual);
+        assert_eq!(h.state().0.pattern, r"*user:\**");
+        h.state_mut().0.pattern = "user:?".into();
+        h.get_by_label(tr(i18n::SEARCH)).click();
+        h.run_steps(2);
+        assert_eq!(scans(&mut worker), [("user:?".to_owned(), soon.clone())]);
+
+        // Going back asks first, since `?` can't be written with the name alone.
+        h.get_by_label(tr(i18n::VISUAL_FILTER)).click();
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::LEAVE_SQL_TITLE));
+        h.get_by_label(tr(i18n::LEAVE_SQL)).click();
+        h.run_steps(2);
+        assert!(h.state().0.bar.visual);
+        assert_eq!(scans(&mut worker), [(r"*user:\**".to_owned(), soon)]);
+
+        // A pattern that the name can write goes back without asking.
+        h.get_by_label(tr(i18n::WRITE_PATTERN)).click();
+        h.run_steps(2);
+        h.state_mut().0.pattern = "pedido:*".into();
+        h.get_by_label(tr(i18n::VISUAL_FILTER)).click();
+        h.run_steps(2);
+        let bar = &h.state().0.bar;
+        assert!(bar.visual && bar.leave.is_none());
+        assert_eq!(
+            (bar.filter.name_op, bar.filter.name.as_str()),
+            (NameOp::StartsWith, "pedido:")
+        );
+    }
     /// Measurement: `cargo test --release -p thunderdb -- --ignored --nocapture timing`.
     #[test]
     #[ignore = "measurement"]
