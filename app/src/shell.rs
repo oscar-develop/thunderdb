@@ -1168,6 +1168,8 @@ mod tests {
                 .is_some_and(|t| t.view.status() == ConnStatus::Connected)
         };
         settle(&mut h, connected);
+        // The query tab has its own connection: until it is ready, Ctrl+Enter does nothing.
+        settle(&mut h, |s| s.tabs.first().is_some_and(|t| t.view.settled()));
         let wait = |h: &mut Harness<'_, Option<Shell>>, text: &str| {
             // By time and not by rounds: the CI machines are slow and run several tests at once.
             // On failure, any error that is shown says what went wrong.

@@ -92,6 +92,12 @@ pub trait ConnectionView {
 
     fn status(&self) -> ConnStatus;
 
+    /// For the tests: whatever the connection opens on its own is connected and idle.
+    #[cfg(test)]
+    fn settled(&self) -> bool {
+        true
+    }
+
     /// Reason to ask for confirmation before closing (unsaved changes or an unfinished transaction).
     fn close_guard(&self) -> Option<String> {
         None

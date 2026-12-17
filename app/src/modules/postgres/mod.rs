@@ -559,6 +559,15 @@ impl PostgresView {
 }
 
 impl ConnectionView for PostgresView {
+    #[cfg(test)]
+    fn settled(&self) -> bool {
+        !self.tabs.is_empty()
+            && self
+                .tabs
+                .iter()
+                .all(|t| !t.is_running() && !t.is_connecting())
+    }
+
     fn poll(&mut self, budget: Duration) -> bool {
         let Some(link) = &mut self.link else {
             return false;
