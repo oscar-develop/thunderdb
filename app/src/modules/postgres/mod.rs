@@ -512,6 +512,13 @@ impl PostgresView {
                     }
                     self.layout_changed = true;
                 }
+                if let Some((key, filter)) = out.filter {
+                    match filter {
+                        Some(text) => self.layout.filters.insert(key, text),
+                        None => self.layout.filters.remove(&key),
+                    };
+                    self.layout_changed = true;
+                }
             }
         }
     }
@@ -655,6 +662,7 @@ mod tests {
     use eframe::egui::{Key, Modifiers, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use thunderdb_postgres::filter::{Condition, Filter, Op};
 
     type H = Harness<'static, PostgresView>;
 
@@ -715,9 +723,15 @@ mod tests {
             .all(|t| !t.is_running() && !t.is_connecting())
     }
 
-    #[test]
-    #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
-    fn data_tab_from_the_interface() {
+    fn data_mut(view: &mut PostgresView) -> &mut DataTab {
+        match view.tabs.get_mut(1) {
+            Some(Pane::Data(t)) => t,
+            _ => panic!("data tab missing"),
+        }
+    }
+
+    /// Connects to the test server as "invitado", with an empty query tab open.
+    fn connect() -> (tokio::runtime::Runtime, H) {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -745,6 +759,195 @@ mod tests {
         until(&mut h, "conectar", |v| {
             v.status() == ConnStatus::Connected && !v.tabs.is_empty() && idle(v)
         });
+        (runtime, h)
+    }
+
+    /// Creates `name` with five rows that have quotes, `%`, `_`, a backslash and NULL, and
+    /// opens its data. The table survives a failed run: each test uses its own.
+    fn filter_table(h: &mut H, name: &str) {
+        run(
+            h,
+            &format!(
+                "create table if not exists {name} (\"Nombre\" text, id int primary key, edad int, activo boolean, datos jsonb);\n\
+                 delete from {name} where id is not null;\n\
+                 insert into {name} values ('50%', 1, 20, true, '{{\"a\": 1}}'), ('a_b', 2, 30, false, null), \
+                 ('O''Neil', 3, 40, null, '[1, 2]'), ('c:\\x', 4, 50, true, null), (null, 5, 60, false, null);\n\
+                 select '{name}'::regclass::oid::int8"
+            ),
+        );
+        until(h, "crear", |v| idle(v) && query(v).results.len() == 4);
+        let results = &query(h.state()).results;
+        assert!(
+            results.iter().all(|o| o.error.is_none()),
+            "{:?}",
+            results[0].error
+        );
+        let oid: u32 = results[3].rows[0][0].as_deref().unwrap().parse().unwrap();
+        h.state_mut()
+            .open_data("postgres".into(), oid, format!("public.{name}"));
+        until(h, "datos", |v| idle(v) && data(v).rows_len() == 5);
+    }
+
+    /// Applies a visual filter with the button and waits for the page and the count.
+    fn filter(h: &mut H, any: bool, conditions: Vec<Condition>) -> usize {
+        *data_mut(h.state_mut()).draft_mut() = Filter { any, conditions };
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::APPLY_FILTER)).click();
+        h.run_steps(2);
+        until(h, "filtrar", |v| idle(v) && data(v).count().is_some());
+        let tab = data(h.state());
+        assert_eq!(tab.count(), Some(tab.rows_len() as u64));
+        tab.rows_len()
+    }
+
+    fn condition(column: &str, op: Op, value: &str) -> Condition {
+        Condition {
+            column: column.into(),
+            op,
+            value: value.into(),
+            value2: String::new(),
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
+    fn visual_filter_from_the_interface() {
+        let (runtime, mut h) = connect();
+        filter_table(&mut h, "ui_filtro");
+        let key = "postgres.public.ui_filtro";
+
+        // A condition on the selected column, with the value typed and Enter: `%` is not a wildcard.
+        h.get_by_label(&format!("+ {}", tr(i18n::ADD_CONDITION)))
+            .click();
+        h.run_steps(2);
+        assert_eq!(data(h.state()).draft().conditions.len(), 1);
+        data_mut(h.state_mut()).draft_mut().conditions[0] = condition("Nombre", Op::Contains, "");
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::INCOMPLETE));
+        let value = h.get_by_label(tr(i18n::VALUE_HINT));
+        value.focus();
+        value.type_text("%");
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        until(&mut h, "contiene %", |v| {
+            idle(v) && data(v).count() == Some(1)
+        });
+        assert_eq!(data(h.state()).cell(0, 0).as_deref(), Some("50%"));
+        assert!(h.query_by_label_contains(tr(i18n::MATCHING_ONE)).is_some());
+
+        // `_`, a backslash and a quote match themselves.
+        assert_eq!(
+            filter(
+                &mut h,
+                false,
+                vec![condition("Nombre", Op::StartsWith, "a_")]
+            ),
+            1
+        );
+        assert_eq!(
+            filter(
+                &mut h,
+                false,
+                vec![condition("Nombre", Op::EndsWith, ":\\x")]
+            ),
+            1
+        );
+        assert_eq!(
+            filter(
+                &mut h,
+                false,
+                vec![condition("Nombre", Op::InList, "O'Neil, 50%")]
+            ),
+            2
+        );
+        // NULL is "not equal" too.
+        assert_eq!(
+            filter(
+                &mut h,
+                false,
+                vec![condition("Nombre", Op::NotEquals, "a_b")]
+            ),
+            4
+        );
+        // Any of them: numbers, booleans and json.
+        let between = Condition {
+            value2: "45".into(),
+            ..condition("edad", Op::Between, "35")
+        };
+        let any = vec![
+            between,
+            condition("activo", Op::IsTrue, ""),
+            condition("datos", Op::Contains, "[1"),
+        ];
+        assert_eq!(filter(&mut h, true, any.clone()), 3);
+        assert_eq!(filter(&mut h, false, any), 0);
+        let all = vec![
+            condition("edad", Op::GreaterOrEqual, "30"),
+            condition("activo", Op::IsFalse, ""),
+        ];
+        assert_eq!(filter(&mut h, false, all), 2);
+        assert!(h.state().layout.filters[key].contains("greater_or_equal"));
+
+        // To SQL and back without touching it: nothing is asked.
+        let generated = data(h.state()).page_filter().to_owned();
+        h.get_by_label(tr(i18n::WRITE_SQL)).click();
+        h.run_steps(2);
+        assert_eq!(data(h.state()).sql_text(), Some(generated.as_str()));
+        h.get_by_label(tr(i18n::VISUAL_FILTER)).click();
+        h.run_steps(2);
+        assert!(data(h.state()).sql_text().is_none());
+
+        // Written by hand, going back asks first.
+        h.get_by_label(tr(i18n::WRITE_SQL)).click();
+        h.run_steps(2);
+        data_mut(h.state_mut()).set_sql_text("id = 5");
+        h.get_by_label(tr(i18n::APPLY_FILTER)).click();
+        h.run_steps(2);
+        until(&mut h, "sql", |v| idle(v) && data(v).count() == Some(1));
+        h.get_by_label(tr(i18n::VISUAL_FILTER)).click();
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::LEAVE_SQL_TITLE));
+        h.query_all_by_label(tr(i18n::LEAVE_SQL))
+            .last()
+            .unwrap()
+            .click();
+        h.run_steps(2);
+        until(&mut h, "visual", |v| idle(v) && data(v).count() == Some(2));
+        assert!(data(h.state()).sql_text().is_none());
+
+        // The filter is remembered when the table is opened again.
+        let oid = {
+            let close = h.state().tabs.len() - 1;
+            h.state_mut().close_tab(close);
+            h.run_steps(2);
+            run(&mut h, "select 'ui_filtro'::regclass::oid::int8");
+            until(&mut h, "oid", |v| idle(v) && query(v).results.len() == 1);
+            query(h.state()).results[0].rows[0][0]
+                .as_deref()
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+        };
+        h.state_mut()
+            .open_data("postgres".into(), oid, "public.ui_filtro".into());
+        until(&mut h, "reabrir", |v| idle(v) && data(v).count() == Some(2));
+        assert_eq!(data(h.state()).rows_len(), 2);
+
+        h.get_by_label(tr(i18n::CLEAR_FILTER)).click();
+        h.run_steps(2);
+        until(&mut h, "sin filtro", |v| {
+            idle(v) && data(v).rows_len() == 5 && data(v).page_filter().is_empty()
+        });
+        assert!(!h.state().layout.filters.contains_key(key));
+        drop(h);
+        drop(runtime);
+    }
+
+    #[test]
+    #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
+    fn data_tab_from_the_interface() {
+        let (runtime, mut h) = connect();
 
         // A dangerous statement asks for confirmation.
         run(&mut h, "drop table if exists ui_datos");

@@ -6,9 +6,8 @@
 
 use tokio_postgres::Client;
 
-use crate::analyze::quote_literal;
 use crate::query::CELL_LIMIT;
-use crate::sql::quote_ident;
+use crate::sql::{quote_ident, quote_literal};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MetaColumn {

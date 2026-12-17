@@ -132,17 +132,6 @@ pub fn danger(sql: &str) -> Option<Danger> {
     None
 }
 
-/// SQL string literal. With backslashes `E''` is used so they mean the same whatever
-/// the server's `standard_conforming_strings` is.
-pub fn quote_literal(value: &str) -> String {
-    let quoted = value.replace('\'', "''");
-    if value.contains('\\') {
-        format!("E'{}'", quoted.replace('\\', "\\\\"))
-    } else {
-        format!("'{quoted}'")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,9 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn literals_and_verbs() {
-        assert_eq!(quote_literal("it's"), "'it''s'");
-        assert_eq!(quote_literal(r"a\b'"), r"E'a\\b'''");
+    fn verbs() {
         assert_eq!(verb(" /* x */ select 1"), "SELECT");
     }
 }

@@ -5027,6 +5027,7 @@ dependencies = [
  "log",
  "rustls",
  "rustls-native-certs",
+ "serde",
  "serde_json",
  "tempfile",
  "thunderdb-core",

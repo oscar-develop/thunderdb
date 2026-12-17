@@ -6,6 +6,7 @@ use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
 
 use crate::catalog::ObjectKind;
+use crate::sql::quote_literal;
 
 /// Object whose DDL can be requested.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,11 +29,6 @@ pub fn supported(kind: ObjectKind) -> bool {
             | ObjectKind::Function
             | ObjectKind::Procedure
     )
-}
-
-/// SQL literal in single quotes.
-fn literal(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
 }
 
 pub async fn ddl(
@@ -127,7 +123,7 @@ async fn relation(
         };
         out.push_str(&format!(
             "\nCOMMENT ON {what} {name} IS {};\n",
-            literal(&comment)
+            quote_literal(&comment)
         ));
     }
     if matches!(kind, ObjectKind::View | ObjectKind::Sequence) {
@@ -241,7 +237,7 @@ async fn table(
         if let Some(comment) = comment {
             comments.push(format!(
                 "COMMENT ON COLUMN {name}.{column} IS {};",
-                literal(&comment)
+                quote_literal(&comment)
             ));
         }
     }

@@ -654,6 +654,17 @@ pub fn quote_ident(name: &str) -> String {
     }
 }
 
+/// SQL string literal. With backslashes `E''` is used so they mean the same whatever
+/// the server's `standard_conforming_strings` is.
+pub fn quote_literal(value: &str) -> String {
+    let quoted = value.replace('\'', "''");
+    if value.contains('\\') {
+        format!("E'{}'", quoted.replace('\\', "\\\\"))
+    } else {
+        format!("'{quoted}'")
+    }
+}
+
 /// An identifier's name the way PostgreSQL stores it: unquoted it's lower-cased.
 pub fn ident_value(token: &str) -> String {
     match token.strip_prefix('"') {
@@ -675,6 +686,13 @@ mod tests {
 
     fn pieces(text: &str) -> Vec<&str> {
         split(text).into_iter().map(|s| &text[s.range]).collect()
+    }
+
+    #[test]
+    fn literals() {
+        assert_eq!(quote_literal("it's"), "'it''s'");
+        assert_eq!(quote_literal(r"a\b'"), r"E'a\\b'''");
+        assert_eq!(quote_literal(""), "''");
     }
 
     #[test]

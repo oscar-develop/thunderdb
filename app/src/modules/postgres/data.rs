@@ -7,13 +7,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Button, ComboBox, Frame, Id, Key, Layout, Margin, Panel, RichText, Role, Spinner,
+    Align, Button, ComboBox, Frame, Id, Key, Label, Layout, Margin, Panel, RichText, Role, Spinner,
     TextEdit, Ui, WidgetInfo,
 };
+use serde::{Deserialize, Serialize};
 use thunderdb_core::UiError;
 use thunderdb_core::layout::Layout as SavedLayout;
 use thunderdb_postgres::edit::{self, Changes, NewValue, PageQuery, RowEdit, TableMeta};
 use thunderdb_postgres::export::{ColumnInfo, ValueKind};
+use thunderdb_postgres::filter::{self, Condition, Filter, Op, TypeClass};
 use thunderdb_postgres::query::{Cells, Statement, TabEvent, TxState};
 use thunderdb_postgres::session::PgCmd;
 
@@ -24,9 +26,37 @@ use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::icons;
 use crate::widgets::table::{Cell, CellKind, Column, Sort, TableEvent, TableSource, TableState};
 
 const PAGE_SIZES: [usize; 4] = [100, 500, 1_000, 5_000];
+/// Width of `WHERE` / `AND` / `OR` in front of each condition, so the rows line up.
+const CONDITION_PREFIX: f32 = 44.0;
+
+/// An operator's name. Numbers, dates and times use the symbols.
+fn op_label(op: Op, class: TypeClass) -> &'static str {
+    let ordered = matches!(class, TypeClass::Number | TypeClass::Time);
+    match op {
+        Op::Equals if ordered => "=",
+        Op::NotEquals if ordered => "≠",
+        Op::Equals => tr(i18n::OP_EQUALS),
+        Op::NotEquals => tr(i18n::OP_NOT_EQUALS),
+        Op::Contains => tr(i18n::OP_CONTAINS),
+        Op::NotContains => tr(i18n::OP_NOT_CONTAINS),
+        Op::StartsWith => tr(i18n::OP_STARTS),
+        Op::EndsWith => tr(i18n::OP_ENDS),
+        Op::Greater => ">",
+        Op::GreaterOrEqual => "≥",
+        Op::Less => "<",
+        Op::LessOrEqual => "≤",
+        Op::Between => tr(i18n::OP_BETWEEN),
+        Op::IsTrue => tr(i18n::OP_TRUE),
+        Op::IsFalse => tr(i18n::OP_FALSE),
+        Op::IsNull => tr(i18n::OP_NULL),
+        Op::IsNotNull => tr(i18n::OP_NOT_NULL),
+        Op::InList => tr(i18n::OP_IN_LIST),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Work {
@@ -67,7 +97,22 @@ pub struct DataTab {
     read_only: bool,
     row_limit: usize,
     query: PageQuery,
-    filter: String,
+    /// Visual filter as it is being edited.
+    draft: Filter,
+    /// The filter written as SQL, when it's in that mode.
+    sql: Option<SqlFilter>,
+    /// `WHERE` of the applied filter (visual or SQL), without the search.
+    applied: String,
+    /// The saved filter is applied before the first page.
+    restore: bool,
+    /// Filter to save in the profile, pending to be reported (`None` inside: none).
+    save_filter: Option<Option<String>>,
+    /// Going back to the visual filter loses the written SQL: it must be confirmed.
+    leave_sql: Option<Confirm>,
+    /// Read the page again as soon as the query being cancelled finishes.
+    queued: bool,
+    /// Count the rows that match the filter once the page has arrived.
+    want_count: bool,
     columns: Vec<ColumnInfo>,
     rows: Vec<Cells>,
     big: HashMap<(usize, usize), PathBuf>,
@@ -101,9 +146,35 @@ pub struct DataTab {
     reload: bool,
 }
 
+/// The filter written by hand, and the SQL it started from: if it hasn't been touched,
+/// going back to the visual filter loses nothing.
+struct SqlFilter {
+    text: String,
+    generated: String,
+}
+
+/// A table's filter as it's saved in the profile.
+#[derive(Default, Serialize, Deserialize)]
+struct SavedFilter {
+    #[serde(default)]
+    filter: Filter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sql: Option<String>,
+}
+
+/// What the filter bar asks for.
+enum FilterAction {
+    Apply,
+    Clear,
+    ToSql,
+    ToVisual,
+}
+
 /// What changed and has to be saved in the profile's preferences.
 pub struct DataOutput {
     pub pinned: Option<(String, Vec<String>)>,
+    /// Table and its filter (`None`: without a filter).
+    pub filter: Option<(String, Option<String>)>,
 }
 
 impl DataTab {
@@ -122,6 +193,11 @@ impl DataTab {
             row_limit.saturating_sub(1).max(1)
         };
         let key = format!("{database}.{title}");
+        let saved: SavedFilter = layout
+            .filters
+            .get(&key)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
         Self {
             id,
             saved_pins: layout.pinned.get(&key).cloned(),
@@ -135,7 +211,18 @@ impl DataTab {
                 page_size,
                 ..PageQuery::default()
             },
-            filter: String::new(),
+            draft: saved.filter,
+            // What was written by hand is kept as it is: going back to the visual filter asks first.
+            sql: saved.sql.map(|text| SqlFilter {
+                text,
+                generated: String::new(),
+            }),
+            applied: String::new(),
+            restore: true,
+            save_filter: None,
+            leave_sql: None,
+            queued: false,
+            want_count: false,
             columns: Vec::new(),
             rows: Vec::new(),
             big: HashMap::new(),
@@ -197,6 +284,38 @@ impl DataTab {
         if let Some(editing) = &mut self.editing {
             editing.text = text.to_owned();
         }
+    }
+
+    #[cfg(test)]
+    pub fn draft(&self) -> &Filter {
+        &self.draft
+    }
+
+    #[cfg(test)]
+    pub fn draft_mut(&mut self) -> &mut Filter {
+        &mut self.draft
+    }
+
+    #[cfg(test)]
+    pub fn sql_text(&self) -> Option<&str> {
+        self.sql.as_ref().map(|s| s.text.as_str())
+    }
+
+    #[cfg(test)]
+    pub fn set_sql_text(&mut self, text: &str) {
+        if let Some(sql) = &mut self.sql {
+            text.clone_into(&mut sql.text);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> Option<u64> {
+        self.count
+    }
+
+    #[cfg(test)]
+    pub fn page_filter(&self) -> &str {
+        &self.query.filter
     }
 
     pub fn has_changes(&self) -> bool {
@@ -278,8 +397,15 @@ impl DataTab {
             TabEvent::Finished { run, .. } => {
                 if let Some(work) = self.current(run) {
                     self.running = None;
-                    if work == Work::Apply && self.error.is_none() {
+                    let ok = self.error.is_none();
+                    if std::mem::take(&mut self.queued) || (work == Work::Apply && ok) {
                         self.reload = true;
+                    } else if work == Work::Page
+                        && ok
+                        && self.count.is_none()
+                        && !self.query.filter.trim().is_empty()
+                    {
+                        self.want_count = true;
                     }
                 }
             }
@@ -317,6 +443,7 @@ impl DataTab {
         self.big.clear();
         self.columns.clear();
         self.has_next = false;
+        self.want_count = false;
         self.viewer = None;
         self.notice = None;
         self.table.list = Default::default();
@@ -325,24 +452,85 @@ impl DataTab {
         self.loaded_once = true;
     }
 
+    /// Reads the page again. If a page or a count is running, it's cancelled first: the
+    /// session ignores a new query while another one runs.
+    fn request_page(&mut self, link: &Link) {
+        match self.running.map(|r| r.1) {
+            None => self.load_page(link),
+            Some(Work::Page | Work::Count) => {
+                if !self.queued {
+                    link.send(PgCmd::Cancel(self.id));
+                }
+                self.queued = true;
+            }
+            Some(Work::Apply | Work::Export) => {}
+        }
+    }
+
+    /// Whether a page can be asked for: connected, and neither applying changes nor exporting.
+    fn can_query(&self) -> bool {
+        matches!(self.conn, Conn::Ready)
+            && !matches!(self.running, Some((_, Work::Apply | Work::Export, _)))
+    }
+
+    /// The page's `WHERE`, from the filter. It goes back to the first page and forgets the count.
+    fn compose(&mut self) {
+        let Meta::Ready(meta) = &self.meta else {
+            return;
+        };
+        self.applied = match &self.sql {
+            Some(sql) => sql.text.trim().to_owned(),
+            None => self.draft.sql(meta),
+        };
+        self.query.filter = filter::all_of(&[&self.applied]);
+        self.query.page = 0;
+        self.count = None;
+    }
+
+    fn apply_filter(&mut self, link: &Link) {
+        self.compose();
+        let empty = self.sql.is_none() && self.draft.conditions.is_empty();
+        let saved = SavedFilter {
+            filter: self.draft.clone(),
+            sql: self.sql.as_ref().map(|s| s.text.clone()),
+        };
+        self.save_filter = Some(if empty {
+            None
+        } else {
+            serde_json::to_string(&saved).ok()
+        });
+        self.request_page(link);
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, link: &Link, cx: &AppCx) -> DataOutput {
-        let mut out = DataOutput { pinned: None };
+        let mut out = DataOutput {
+            pinned: None,
+            filter: None,
+        };
         if std::mem::take(&mut self.reload) {
             self.load_page(link);
         }
         let ready = matches!(self.conn, Conn::Ready) && matches!(self.meta, Meta::Ready(_));
         if ready && !self.loaded_once && self.running.is_none() {
+            if std::mem::take(&mut self.restore) {
+                self.compose();
+            }
             self.load_page(link);
+        }
+        if self.want_count
+            && self.running.is_none()
+            && let Meta::Ready(meta) = &self.meta
+        {
+            self.want_count = false;
+            let sql = edit::count_sql(meta, &self.query.filter);
+            self.start(link, Work::Count, sql);
         }
         let p = palette(ui);
         let margin = Margin::symmetric(10, 6);
-        let mut reload = false;
         Panel::top("pg-data-tools")
             .frame(Frame::new().inner_margin(margin))
-            .show(ui, |ui| reload = self.tools(ui, link, cx));
-        if reload {
-            self.load_page(link);
-        }
+            .show(ui, |ui| self.tools(ui, link, cx));
+        out.filter = self.save_filter.take().map(|f| (self.key(), f));
         match (&self.conn, &self.meta) {
             (Conn::Failed(e), _) | (_, Meta::Failed(e)) => {
                 let e = e.clone();
@@ -411,42 +599,23 @@ impl DataTab {
         Some((self.key(), names))
     }
 
-    /// Top bar. `true` if the page has to be read again.
-    fn tools(&mut self, ui: &mut Ui, link: &Link, cx: &AppCx) -> bool {
-        let mut reload = false;
+    /// Top bar: the table, the filter and the editing buttons.
+    fn tools(&mut self, ui: &mut Ui, link: &Link, cx: &AppCx) {
         let p = palette(ui);
         let idle = self.running.is_none() && matches!(self.conn, Conn::Ready);
+        let can_query = self.can_query();
         ui.horizontal(|ui| {
             ui.label(RichText::new(&self.title).strong());
             ui.weak(&self.database);
             ui.separator();
-            ui.label("WHERE");
-            let field = ui.add(
-                TextEdit::singleline(&mut self.filter)
-                    .font(theme::mono())
-                    .hint_text(tr(i18n::FILTER_HINT))
-                    .desired_width(320.0),
-            );
-            field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "WHERE"));
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if (ui
-                .add_enabled(idle, Button::new(tr(i18n::APPLY_FILTER)))
-                .clicked()
-                || enter)
-                && idle
-            {
-                self.query.filter = self.filter.clone();
-                self.query.page = 0;
-                self.count = None;
-                reload = true;
-            }
             if ui
-                .add_enabled(idle, Button::new(tr(i18n::REFRESH)))
+                .add_enabled(can_query, Button::new(tr(i18n::REFRESH)))
                 .clicked()
             {
-                reload = true;
+                self.request_page(link);
             }
             if self.running.is_some() && ui.button(tr(i18n::CANCEL)).clicked() {
+                self.queued = false;
                 link.send(PgCmd::Cancel(self.id));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -472,11 +641,12 @@ impl DataTab {
                 }
             });
         });
-        // Editing.
         let Meta::Ready(meta) = &self.meta else {
-            return reload;
+            return;
         };
         let meta = meta.clone();
+        self.filter_bar(ui, link, &meta);
+        // Editing.
         let editable = meta.can_edit() && !self.read_only;
         ui.horizontal(|ui| {
             if !editable {
@@ -541,7 +711,271 @@ impl DataTab {
                 }
             }
         });
-        reload
+    }
+
+    /// The filter: rows of conditions, or a `WHERE` written by hand.
+    fn filter_bar(&mut self, ui: &mut Ui, link: &Link, meta: &TableMeta) {
+        // Taken out while drawing so the rest of the tab can be read.
+        let mut draft = std::mem::take(&mut self.draft);
+        let mut sql = self.sql.take();
+        let action = match &mut sql {
+            Some(sql) => self.sql_filter(ui, sql),
+            None => self.visual_filter(ui, meta, &mut draft),
+        };
+        self.draft = draft;
+        self.sql = sql;
+        match action {
+            Some(FilterAction::Apply) => self.apply_filter(link),
+            Some(FilterAction::Clear) => {
+                self.draft = Filter::default();
+                self.sql = None;
+                self.apply_filter(link);
+            }
+            Some(FilterAction::ToSql) => {
+                let generated = self.draft.sql(meta);
+                self.sql = Some(SqlFilter {
+                    text: generated.clone(),
+                    generated,
+                });
+            }
+            Some(FilterAction::ToVisual) => {
+                let untouched = self
+                    .sql
+                    .as_ref()
+                    .is_none_or(|s| s.text.trim() == s.generated.trim());
+                if untouched {
+                    self.leave_sql(link);
+                } else {
+                    self.leave_sql = Some(Confirm::new(
+                        tr(i18n::LEAVE_SQL_TITLE),
+                        tr(i18n::LEAVE_SQL_BODY),
+                        tr(i18n::LEAVE_SQL),
+                    ));
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Back to the visual filter. The page is read again only if the filter changes.
+    fn leave_sql(&mut self, link: &Link) {
+        self.sql = None;
+        if let Meta::Ready(meta) = &self.meta
+            && self.draft.sql(meta) != self.applied
+        {
+            self.apply_filter(link);
+        }
+    }
+
+    fn sql_filter(&self, ui: &mut Ui, sql: &mut SqlFilter) -> Option<FilterAction> {
+        let mut action = None;
+        let can_query = self.can_query();
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [CONDITION_PREFIX, 20.0],
+                Label::new(RichText::new("WHERE").monospace().weak()),
+            );
+            let field = ui.add(
+                TextEdit::singleline(&mut sql.text)
+                    .font(theme::mono())
+                    .hint_text(tr(i18n::FILTER_HINT))
+                    .desired_width(420.0),
+            );
+            field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "WHERE"));
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let pending = sql.text.trim() != self.applied;
+            let button = if pending {
+                theme::primary_button(ui, tr(i18n::APPLY_FILTER))
+            } else {
+                Button::new(tr(i18n::APPLY_FILTER))
+            };
+            if (ui.add_enabled(can_query, button).clicked() || enter) && can_query {
+                action = Some(FilterAction::Apply);
+            }
+            if (!sql.text.trim().is_empty() || !self.applied.is_empty())
+                && ui
+                    .add_enabled(can_query, Button::new(tr(i18n::CLEAR_FILTER)))
+                    .clicked()
+            {
+                action = Some(FilterAction::Clear);
+            }
+            if ui.link(tr(i18n::VISUAL_FILTER)).clicked() {
+                action = Some(FilterAction::ToVisual);
+            }
+            self.count_label(ui);
+        });
+        action
+    }
+
+    fn visual_filter(
+        &self,
+        ui: &mut Ui,
+        meta: &TableMeta,
+        draft: &mut Filter,
+    ) -> Option<FilterAction> {
+        let mut action = None;
+        let can_query = self.can_query();
+        let any = draft.any;
+        let mut remove = None;
+        for (i, condition) in draft.conditions.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let joiner = match (i, any) {
+                    (0, _) => "WHERE",
+                    (_, true) => "OR",
+                    (_, false) => "AND",
+                };
+                ui.add_sized(
+                    [CONDITION_PREFIX, 20.0],
+                    Label::new(RichText::new(joiner).monospace().weak()),
+                );
+                if self.condition_row(ui, meta, i, condition) {
+                    action = Some(FilterAction::Apply);
+                }
+                if icons::icon_button(ui, &icons::CLOSE, tr(i18n::REMOVE_CONDITION)).clicked() {
+                    remove = Some(i);
+                }
+                if !condition.is_complete(meta) {
+                    ui.weak(RichText::new(tr(i18n::INCOMPLETE)).small());
+                }
+            });
+        }
+        if let Some(i) = remove {
+            draft.conditions.remove(i);
+            // Without conditions left, the table goes back to showing everything.
+            if draft.conditions.is_empty() && !self.applied.is_empty() {
+                action = Some(FilterAction::Apply);
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("+ {}", tr(i18n::ADD_CONDITION)))
+                .clicked()
+            {
+                // On the column selected in the table, which is likely the one of interest.
+                let column = self.table.column.min(meta.columns.len().saturating_sub(1));
+                draft.conditions.push(Condition::new(meta, column));
+            }
+            if draft.conditions.len() > 1 {
+                ui.label(tr(i18n::MATCH));
+                ui.radio_value(&mut draft.any, false, tr(i18n::MATCH_ALL));
+                ui.radio_value(&mut draft.any, true, tr(i18n::MATCH_ANY));
+            }
+            if !draft.conditions.is_empty() {
+                let pending = draft.sql(meta) != self.applied;
+                let button = if pending {
+                    theme::primary_button(ui, tr(i18n::APPLY_FILTER))
+                } else {
+                    Button::new(tr(i18n::APPLY_FILTER))
+                };
+                if ui.add_enabled(can_query, button).clicked() {
+                    action = Some(FilterAction::Apply);
+                }
+            }
+            if (!draft.conditions.is_empty() || !self.applied.is_empty())
+                && ui
+                    .add_enabled(can_query, Button::new(tr(i18n::CLEAR_FILTER)))
+                    .clicked()
+            {
+                action = Some(FilterAction::Clear);
+            }
+            if ui
+                .link(tr(i18n::WRITE_SQL))
+                .on_hover_text(tr(i18n::WRITE_SQL_HELP))
+                .clicked()
+            {
+                action = Some(FilterAction::ToSql);
+            }
+            self.count_label(ui);
+        });
+        // Enter in a value applies, if nothing is running that can't be interrupted.
+        action.filter(|a| !matches!(a, FilterAction::Apply) || can_query)
+    }
+
+    /// `[column] [operator] [value]`. `true` if Enter was pressed in a value.
+    fn condition_row(
+        &self,
+        ui: &mut Ui,
+        meta: &TableMeta,
+        index: usize,
+        condition: &mut Condition,
+    ) -> bool {
+        ComboBox::from_id_salt(("pg-filter-column", self.id, index))
+            .width(150.0)
+            .selected_text(condition.column.as_str())
+            .show_ui(ui, |ui| {
+                for column in &meta.columns {
+                    if ui
+                        .selectable_label(condition.column == column.name, &column.name)
+                        .clicked()
+                    {
+                        condition.column.clone_from(&column.name);
+                    }
+                }
+            });
+        let class = filter::column_class(meta, &condition.column);
+        let ops = Op::for_class(class);
+        if !ops.contains(&condition.op) {
+            condition.op = ops[0];
+        }
+        ComboBox::from_id_salt(("pg-filter-op", self.id, index))
+            .width(130.0)
+            .selected_text(op_label(condition.op, class))
+            .show_ui(ui, |ui| {
+                for op in ops {
+                    ui.selectable_value(&mut condition.op, *op, op_label(*op, class));
+                }
+            });
+        let mut enter = false;
+        let mut value = |ui: &mut Ui, text: &mut String, hint: &str| {
+            let field = ui.add(
+                TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .desired_width(170.0),
+            );
+            field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, tr(i18n::VALUE_HINT)));
+            enter |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        };
+        match condition.op.values() {
+            // The space of the value is kept, so the ✕ of every row lines up.
+            0 => {
+                ui.add_visible(
+                    false,
+                    TextEdit::singleline(&mut String::new()).desired_width(170.0),
+                );
+            }
+            2 => {
+                value(ui, &mut condition.value, tr(i18n::VALUE_HINT));
+                ui.label(tr(i18n::AND_WORD));
+                value(ui, &mut condition.value2, tr(i18n::VALUE_HINT));
+            }
+            _ if condition.op == Op::InList => {
+                value(ui, &mut condition.value, tr(i18n::LIST_HINT));
+            }
+            _ => value(ui, &mut condition.value, tr(i18n::VALUE_HINT)),
+        }
+        enter
+    }
+
+    /// How many rows match the filter, once counted.
+    fn count_label(&self, ui: &mut Ui) {
+        if self.query.filter.trim().is_empty() {
+            return;
+        }
+        ui.separator();
+        match (self.count, self.running) {
+            (Some(count), _) => {
+                ui.label(i18n::count(
+                    count as usize,
+                    i18n::MATCHING_ONE,
+                    i18n::MATCHING,
+                ));
+            }
+            (None, Some((_, Work::Count, _))) => {
+                ui.add(Spinner::new().size(12.0));
+                ui.weak(tr(i18n::COUNTING));
+            }
+            _ => {}
+        }
     }
 
     /// Pending changes with the read values of each row.
@@ -580,7 +1014,8 @@ impl DataTab {
     }
 
     fn status(&mut self, ui: &mut Ui, link: &Link) {
-        let idle = self.running.is_none();
+        // A count running in the background doesn't stop moving through the pages: it's cancelled.
+        let idle = matches!(self.running.map(|r| r.1), None | Some(Work::Count));
         let p = palette(ui);
         ui.horizontal(|ui| {
             let first = self.query.page * self.query.page_size;
@@ -590,7 +1025,7 @@ impl DataTab {
                 .clicked()
             {
                 self.query.page -= 1;
-                self.load_page(link);
+                self.request_page(link);
             }
             ui.label(format!(
                 "{}-{}",
@@ -603,7 +1038,7 @@ impl DataTab {
                 .clicked()
             {
                 self.query.page += 1;
-                self.load_page(link);
+                self.request_page(link);
             }
             let mut size = self.query.page_size;
             ComboBox::from_id_salt(("pg-page-size", self.id))
@@ -616,7 +1051,7 @@ impl DataTab {
             if size != self.query.page_size && idle {
                 self.query.page_size = size;
                 self.query.page = 0;
-                self.load_page(link);
+                self.request_page(link);
             }
             ui.separator();
             match (self.count, &self.meta) {
@@ -635,7 +1070,7 @@ impl DataTab {
                         ));
                     }
                     if ui
-                        .add_enabled(idle, Button::new(tr(i18n::COUNT_ROWS)))
+                        .add_enabled(self.running.is_none(), Button::new(tr(i18n::COUNT_ROWS)))
                         .on_hover_text(tr(i18n::COUNT_ROWS_HELP))
                         .clicked()
                     {
@@ -696,14 +1131,16 @@ impl DataTab {
         self.widths = widths;
         self.table = table;
         match event {
-            Some(TableEvent::Sort(column)) if self.running.is_none() => {
+            Some(TableEvent::Sort(column))
+                if matches!(self.running.map(|r| r.1), None | Some(Work::Count)) =>
+            {
                 self.query.order = match self.query.order {
                     Some((c, false)) if c == column => Some((column, true)),
                     Some((c, true)) if c == column => None,
                     _ => Some((column, false)),
                 };
                 self.query.page = 0;
-                self.load_page(link);
+                self.request_page(link);
             }
             Some(TableEvent::Open { row, column }) => self.open_cell(link, row, column),
             _ => {}
@@ -789,6 +1226,16 @@ impl DataTab {
     }
 
     fn dialogs(&mut self, ui: &Ui, link: &Link) {
+        if let Some(confirm) = &mut self.leave_sql {
+            match confirm.show(ui.ctx()) {
+                Some(true) => {
+                    self.leave_sql = None;
+                    self.leave_sql(link);
+                }
+                Some(false) => self.leave_sql = None,
+                None => {}
+            }
+        }
         if let Some((confirm, statements)) = &mut self.preview {
             match confirm.show(ui.ctx()) {
                 Some(true) => {

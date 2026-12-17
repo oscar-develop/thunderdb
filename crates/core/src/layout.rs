@@ -23,6 +23,12 @@ pub struct Layout {
     /// Pinned searches per place, in the order they were pinned.
     #[serde(default)]
     pub favorites: BTreeMap<String, Vec<Saved>>,
+    /// Last filter applied to each table's data, in whatever text the module uses.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filters: BTreeMap<String, String>,
+    /// Columns hidden per table.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hidden: BTreeMap<String, Vec<String>>,
 }
 
 /// A saved search. `text` is what the module understands (JSON, SQL, a pattern…).
@@ -130,5 +136,6 @@ mod tests {
         // What an older version saved can still be read.
         let old: Layout = serde_json::from_str(r#"{"pinned":{}}"#).unwrap();
         assert!(old.recent.is_empty());
+        assert!(old.filters.is_empty() && old.hidden.is_empty());
     }
 }

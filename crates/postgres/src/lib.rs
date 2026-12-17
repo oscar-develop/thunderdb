@@ -8,6 +8,7 @@ pub mod ddl;
 pub mod edit;
 pub mod explain;
 pub mod export;
+pub mod filter;
 pub mod format;
 pub mod query;
 pub mod session;
