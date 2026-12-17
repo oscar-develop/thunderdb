@@ -12,7 +12,7 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  comprobar:
+  check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -36,7 +36,7 @@ jobs:
       - name: Release build
         run: cargo build --release -p thunderdb
 
-  servidores:
+  servers:
     name: tests with servers (Linux)
     runs-on: ubuntu-latest
     steps:
@@ -58,4 +58,6 @@ jobs:
       - name: TLS tests with the test authority
         env:
           SSL_CERT_FILE: ${{ github.workspace }}/dev/tls/ca.crt
-        run: cargo test --workspace -- --ignored tls_with verify_full
+        run: |
+          ls -l dev/tls
+          cargo test --workspace -- --ignored tls_with verify_full

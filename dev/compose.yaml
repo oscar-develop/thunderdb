@@ -29,6 +29,8 @@ services:
           printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n' > ext
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out server.crt 2>/dev/null
         }
+        # The image sets umask 0077: the tests (another user on Linux) must be able to read the certificates.
+        chmod 644 ca.crt server.crt
         exec redis-server --save "" --port 0 --tls-port 6379 --tls-cert-file server.crt --tls-key-file server.key --tls-ca-cert-file ca.crt --tls-auth-clients no
     volumes: ["./tls:/tls"]
     ports: ["127.0.0.1:6393:6379"]
