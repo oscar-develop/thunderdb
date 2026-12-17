@@ -1,14 +1,13 @@
-//! The settings window: general options, appearance, and "about" with the version and the
-//! updates. It is a window of its own (embedded in the main one where the system can't open
-//! another, as in the tests).
+//! The settings page: general options, appearance, and "about" with the version and the
+//! updates. It opens in the content area, as one more tab next to the connections.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, CentralPanel, Color32, CornerRadius, Frame, Key, Margin, Painter, Panel,
-    ProgressBar, Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind,
-    TextureHandle, Ui, ViewportBuilder, ViewportId, WidgetInfo, vec2,
+    self, Align2, Color32, CornerRadius, Frame, Margin, Painter, ProgressBar, Rect, Response,
+    RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextureHandle, Ui, WidgetInfo,
+    vec2,
 };
 use thunderdb_core::Lang;
 use thunderdb_core::settings::{Settings, ThemeChoice};
@@ -18,7 +17,6 @@ use crate::i18n::{self, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, Palette, palette, primary_button};
 use crate::update::{self, Checked, Install, Progress, Release};
-use crate::widgets::list::paint_line;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
@@ -152,43 +150,9 @@ impl Preferences {
         false
     }
 
-    /// Shows the window while it is open. `close_app` is set when the user asks to restart now
-    /// to install.
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        settings: &mut Settings,
-        logo: Option<&TextureHandle>,
-        cx: &AppCx,
-        close_app: &mut bool,
-    ) {
-        if !self.open {
-            return;
-        }
-        let mut builder = ViewportBuilder::default()
-            .with_title(format!("{} · ThunderDB", tr(i18n::SETTINGS)))
-            .with_inner_size([760.0, 540.0])
-            .with_min_inner_size([600.0, 440.0]);
-        if let Some(icon) = crate::app_icon() {
-            builder = builder.with_icon(Arc::new(icon));
-        }
-        let closed = ctx.show_viewport_immediate(
-            ViewportId::from_hash_of("settings-window"),
-            builder,
-            |ui, class| {
-                if class == egui::ViewportClass::EmbeddedWindow {
-                    ui.set_min_size(vec2(700.0, 480.0));
-                }
-                self.contents(ui, settings, logo, cx, close_app);
-                ui.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape))
-            },
-        );
-        if closed {
-            self.open = false;
-        }
-    }
-
-    fn contents(
+    /// The settings page, in the content area. `close_app` is set when the user asks to
+    /// restart now to install.
+    pub fn page(
         &mut self,
         ui: &mut Ui,
         settings: &mut Settings,
@@ -196,33 +160,27 @@ impl Preferences {
         cx: &AppCx,
         close_app: &mut bool,
     ) {
-        let p = palette(ui);
-        Panel::left("settings-nav")
-            .exact_size(180.0)
-            .resizable(false)
-            .frame(Frame::new().fill(p.panel).inner_margin(Margin::same(12)))
+        ScrollArea::vertical()
+            .id_salt("settings-page")
             .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.label(RichText::new(tr(i18n::SETTINGS)).size(16.0).strong());
-                ui.add_space(12.0);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (section, name) in [
-                    (Section::General, i18n::GENERAL),
-                    (Section::Appearance, i18n::APPEARANCE),
-                    (Section::About, i18n::ABOUT),
-                ] {
-                    if nav_row(ui, tr(name), self.section == section).clicked() {
-                        self.section = section;
-                    }
-                }
-            });
-        CentralPanel::no_frame().show(ui, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, p.bg);
-            ScrollArea::vertical().show(ui, |ui| {
                 Frame::new()
-                    .inner_margin(Margin::symmetric(28, 22))
+                    .inner_margin(Margin::symmetric(36, 26))
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.set_width(ui.available_width().min(760.0));
+                        ui.label(RichText::new(tr(i18n::SETTINGS)).size(22.0).strong());
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            for (section, name) in [
+                                (Section::General, i18n::GENERAL),
+                                (Section::Appearance, i18n::APPEARANCE),
+                                (Section::About, i18n::ABOUT),
+                            ] {
+                                ui.selectable_value(&mut self.section, section, tr(name));
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(16.0);
                         match self.section {
                             Section::General => general(ui, settings),
                             Section::Appearance => appearance(ui, settings),
@@ -230,7 +188,6 @@ impl Preferences {
                         }
                     });
             });
-        });
     }
 
     fn about(
@@ -395,7 +352,6 @@ impl Preferences {
 }
 
 fn general(ui: &mut Ui, s: &mut Settings) {
-    section_title(ui, tr(i18n::GENERAL));
     field(ui, tr(i18n::LANGUAGE), |ui| {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut s.lang, Lang::Es, "Castellano");
@@ -409,7 +365,6 @@ fn general(ui: &mut Ui, s: &mut Settings) {
 }
 
 fn appearance(ui: &mut Ui, s: &mut Settings) {
-    section_title(ui, tr(i18n::APPEARANCE));
     field(ui, tr(i18n::THEME), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
@@ -438,39 +393,12 @@ fn appearance(ui: &mut Ui, s: &mut Settings) {
     });
 }
 
-fn section_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(20.0).strong());
-    ui.add_space(16.0);
-}
-
 /// A label with its control below.
 fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.label(RichText::new(label).color(palette(ui).muted));
     ui.add_space(6.0);
     add(ui);
     ui.add_space(20.0);
-}
-
-fn nav_row(ui: &mut Ui, text: &str, selected: bool) -> Response {
-    let p = palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, text));
-    let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 6.0, p.hover);
-    } else if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 6.0, p.raised);
-    }
-    let color = if selected { p.accent_ink } else { p.ink };
-    paint_line(
-        painter,
-        rect.with_min_x(rect.left() + 10.0),
-        text,
-        theme::body(),
-        color,
-        false,
-    );
-    response
 }
 
 /// A theme as a small picture of the window, with its name below.

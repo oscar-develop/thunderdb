@@ -422,6 +422,7 @@ impl Shell {
     }
 
     fn open(&mut self, profile: &Profile) {
+        self.prefs.open = false;
         if let Some(i) = self.tabs.iter().position(|t| t.profile.id == profile.id) {
             self.active_tab = i;
         } else if profile.secrets.is_empty() {
@@ -527,6 +528,9 @@ impl Shell {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.prefs.show_section(Section::General);
         }
+        if self.prefs.open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.prefs.open = false;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12)) {
             self.perf.visible = !self.perf.visible;
             self.perf.continuous = false;
@@ -559,17 +563,27 @@ impl Shell {
             .size_range(190.0..=420.0)
             .frame(Frame::new().fill(fill).inner_margin(Margin::same(10)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(logo) = &self.logo {
-                        ui.image((logo.id(), vec2(26.0, 26.0)));
+                // The logo and the name go back home, out of the settings.
+                let name = RichText::new("ThunderDB").size(16.0).strong();
+                let button = match &self.logo {
+                    Some(logo) => {
+                        egui::Button::new((egui::Image::new((logo.id(), vec2(26.0, 26.0))), name))
                     }
-                    ui.label(RichText::new("ThunderDB").size(16.0).strong());
-                });
+                    None => egui::Button::new(name),
+                };
+                let home = ui.add(button.frame(false));
+                if home
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.prefs.open = false;
+                }
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (i, module) in self.modules.iter().enumerate() {
                     if module_row(ui, module.module(), i == self.active_module) {
                         self.active_module = i;
+                        self.prefs.open = false;
                     }
                 }
                 ui.add_space(14.0);
@@ -694,12 +708,15 @@ impl Shell {
     }
 
     fn content(&mut self, ui: &mut Ui) {
-        if self.tabs.is_empty() {
+        let settings = self.prefs.open;
+        if self.tabs.is_empty() && !settings {
             self.welcome(ui);
             return;
         }
         let p = palette(ui);
-        let items: Vec<Tab<'_>> = self
+        // The settings go after the connections while they are open.
+        let count = self.tabs.len();
+        let mut items: Vec<Tab<'_>> = self
             .tabs
             .iter()
             .map(|t| Tab {
@@ -708,17 +725,30 @@ impl Shell {
                 ..Tab::new(&t.profile.name)
             })
             .collect();
-        let event = tabs(ui, "connections", &items, self.active_tab);
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+        if settings {
+            items.push(Tab {
+                icon: Some(icons::SLIDERS),
+                ..Tab::new(tr(i18n::SETTINGS))
+            });
+        }
+        let active = if settings { count } else { self.active_tab };
+        let event = tabs(ui, "connections", &items, active);
+        if settings {
+            self.preferences(ui);
+        } else if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             ui.push_id(tab.profile.id, |ui| tab.view.ui(ui));
         }
         match event {
-            Some(TabEvent::Select(i)) => self.active_tab = i,
-            Some(TabEvent::Close(i)) => self.ask_close_tab(i),
-            Some(TabEvent::Move { from, to }) => {
+            Some(TabEvent::Select(i)) if i < count => {
+                self.prefs.open = false;
+                self.active_tab = i;
+            }
+            Some(TabEvent::Close(i)) if i < count => self.ask_close_tab(i),
+            Some(TabEvent::Close(_)) => self.prefs.open = false,
+            Some(TabEvent::Move { from, to }) if from < count && to < count => {
                 move_tab(&mut self.tabs, &mut self.active_tab, from, to);
             }
-            Some(TabEvent::Duplicate(_)) | None => {}
+            _ => {}
         }
     }
 
@@ -763,17 +793,17 @@ impl Shell {
                 }
             }
         }
-        self.preferences(ctx);
         if self.form.is_none() && self.confirm.is_none() {
             self.update_dialog(ctx);
         }
     }
 
-    fn preferences(&mut self, ctx: &Context) {
+    fn preferences(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         let before = self.settings.clone();
         let mut close_app = false;
-        self.prefs.show(
-            ctx,
+        self.prefs.page(
+            ui,
             &mut self.settings,
             self.logo.as_ref(),
             &self.cx,
@@ -1007,16 +1037,17 @@ mod tests {
         assert_eq!(keyring.get(id, "password").unwrap(), None);
     }
 
-    /// The status bar opens the settings window; a theme chosen on its card is saved, and the
-    /// version in the bar opens "About".
+    /// The status bar opens the settings as a tab; a theme chosen on its card is saved, the
+    /// logo goes back, and the version in the bar opens "About".
     #[test]
-    fn settings_window_from_the_status_bar() {
+    fn settings_from_the_status_bar() {
         let dir = tempfile::tempdir().unwrap();
         let keyring = Arc::new(MemoryStore::default());
         let mut h = harness(dir.path(), &keyring);
 
         h.get_by_label(tr(i18n::SETTINGS)).click();
         h.run_steps(3);
+        assert!(h.state().as_ref().unwrap().prefs.open);
         h.get_by_label(tr(i18n::APPEARANCE)).click();
         h.run_steps(3);
         h.get_by_label(tr(i18n::THEME_LIGHT)).click();
@@ -1029,19 +1060,22 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        // Escape closes the window.
-        h.key_press(egui::Key::Escape);
+        // The logo and the name go back home.
+        h.get_by_role_and_label(Role::Button, "ThunderDB").click();
         h.run_steps(3);
         assert!(!h.state().as_ref().unwrap().prefs.open);
+        h.get_by_label(tr(i18n::EMPTY_BODY));
 
         h.get_by_label(&format!("v{}", update::current())).click();
         h.run_steps(3);
-        assert!(h.state().as_ref().unwrap().prefs.open);
         h.get_by_label(&format!("{} {}", tr(i18n::VERSION), update::current()));
         h.get_by_label(tr(i18n::CHECK_NOW));
+        // Escape leaves too.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(!h.state().as_ref().unwrap().prefs.open);
     }
 
-    /// Create, edit, rename and delete a key with the mouse and the keyboard.
     #[test]
     #[ignore = "needs dev/compose.yaml"]
     fn redis_keys_from_the_interface() {

@@ -169,11 +169,6 @@ fn main() -> anyhow::Result<()> {
             }
             // Screenshots and the gallery are for development: no requests to the internet.
             shell.check_updates = args.gallery.is_none() && args.screenshot.is_none();
-            if args.screenshot.is_some() {
-                // The simulated clicks and the picture are of the main window: the settings
-                // window is shown inside it.
-                cc.egui_ctx.set_embed_viewports(true);
-            }
             Ok(Box::new(ThunderApp {
                 shell,
                 started: Some(started),
