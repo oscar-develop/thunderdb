@@ -120,8 +120,9 @@ without the GPU; 60 fps leaves 16.6 ms per frame.
   </tr>
 </table>
 
-**Redis and Valkey.** A key explorer as a list or a tree by prefix, with a pattern search on the server and an instant
-fuzzy filter on the keys already loaded. Every type opens in a detail panel (strings, hashes, lists, sets, sorted sets
+**Redis and Valkey.** A key explorer as a list or a tree by prefix. Keys are searched on the server by name (starts with,
+contains, ends with or is), type and expiry, or with a pattern written by hand, and an instant fuzzy filter narrows the
+keys already loaded. Every type opens in a detail panel (strings, hashes, lists, sets, sorted sets
 and streams), with formatted JSON. Create, edit, rename, delete and change the expiry of keys, or delete a whole branch.
 A console with history, cancel and timeouts that completes about 200 commands and subcommands as you type and shows
 each one's syntax. A server view with all of `INFO`, a memory analysis that scans the whole database in the background
@@ -130,20 +131,31 @@ patterns. TLS and ACL users.
 
 **PostgreSQL.** A lazy schema explorer (databases, schemas, tables, views, materialized views, functions, sequences, types,
 and each table's columns, indexes, keys, constraints, triggers and size), with the DDL of any table, view, sequence,
-function, index or trigger one click away. SQL tabs with highlighting, autocomplete of tables, columns, keywords and
+function, index or trigger one click away: double-click a table to see its data, or right-click it to view its DDL,
+copy its name or insert it in the query. SQL tabs with highlighting, autocomplete of tables, columns, keywords and
 functions, automatic closing of brackets and quotes, a Format button (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>),
 history and pinned queries, running the statement under the cursor, the selection or everything, and transactions with
 autocommit on or off. `EXPLAIN` and `EXPLAIN ANALYZE` drawn as a tree with the slowest step highlighted. A data tab per
-table with paging, filter, sort and, with a primary key, editing. Streaming export to CSV, JSON or `INSERT` statements.
+table with paging, a visual filter or a `WHERE` written by hand, a search across its text columns, sorting and hidden
+columns from the headers, and, with a primary key, editing. Streaming export to CSV, JSON or `INSERT` statements.
 The four SSL modes.
 
-**MongoDB.** An explorer with databases, collections, views, time series and indexes. Find with filter, projection, sort,
-collation, index hint, time limit, skip and limit, with autocomplete of field names and operators, history and pinned searches. Documents as a
+**MongoDB.** An explorer with databases, collections, views, time series and indexes. Find with a visual or a JSON filter,
+projection, sort, collation, index hint, time limit, skip and limit, with autocomplete of field names and operators,
+history and pinned searches. Documents as a
 table, as JSON or as an expandable tree, each with buttons to edit, copy, clone or delete it. An aggregation editor with a
 menu of stages and saved pipelines. A Schema tab that samples the collection and shows each field's types, an Indexes tab that
 shows each index's size and usage and creates or drops them, and a Validation tab to edit the rules or generate a
 `$jsonSchema` from the sample. Insert, replace and delete; exact counts;
 export to JSON; and a `runCommand` console with history. `mongodb://` and `mongodb+srv://` connection strings.
+
+**Filters without writing queries.** In all three, a filter can be built by choosing instead of writing:
+`[field] [operator] [value]` conditions for PostgreSQL tables and MongoDB collections, joined by all or any of them,
+with the operators that fit each type (text, numbers, dates, booleans, null or missing, lists); and the name, type and
+expiry of Redis keys. The filter becomes ordinary SQL, a MongoDB filter or a `SCAN` pattern, and "Write SQL",
+"Write query" or "Write pattern" shows it to change by hand. Text is matched as typed: `%`, `_`, `.` or `*` are not
+wildcards. The rows or documents that match are counted by themselves, the last filter of each table and collection
+is remembered, and a right click on a cell filters by its value or excludes it.
 
 **Tabs.** Several connections open at once, each in its own tab. Drag tabs to reorder them, and open the same collection
 or table more than once to compare.
