@@ -13,6 +13,7 @@ use thunderdb_mongo::filter::{self, Class, Condition, Filter, Op};
 use crate::i18n::{self, tr};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::icons;
+use crate::widgets::wrap;
 
 /// Width of the words in front of each row (`Filtro`, `y`, `o`), so the rows line up.
 pub const PREFIX: f32 = 52.0;
@@ -255,9 +256,12 @@ impl VisualFilter {
                 .push(Condition::new(field, self.class(field)));
         }
         if self.draft.conditions.len() > 1 {
-            ui.label(tr(i18n::MATCH));
-            ui.radio_value(&mut self.draft.any, false, tr(i18n::MATCH_ALL));
-            ui.radio_value(&mut self.draft.any, true, tr(i18n::MATCH_ANY));
+            // One piece, so a row that wraps never splits it.
+            wrap::together(ui, "match", |ui| {
+                ui.label(tr(i18n::MATCH));
+                ui.radio_value(&mut self.draft.any, false, tr(i18n::MATCH_ALL));
+                ui.radio_value(&mut self.draft.any, true, tr(i18n::MATCH_ANY));
+            });
         }
         if ui
             .link(tr(i18n::MG_WRITE_QUERY))

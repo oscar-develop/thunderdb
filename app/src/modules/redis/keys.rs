@@ -23,6 +23,7 @@ use crate::theme::{Palette, palette};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::list::ListState;
 use crate::widgets::tree_view::{TreeEvent, TreeRow, TreeSource, tree_view};
+use crate::widgets::wrap;
 
 /// Wait before asking for types again after a failure.
 const RETRY: Duration = Duration::from_secs(5);
@@ -241,24 +242,8 @@ impl KeysView {
     fn search(&mut self, ui: &mut Ui, link: &Link) {
         let mut action = None;
         ui.horizontal(|ui| {
-            let enter = if self.bar.visual {
-                self.bar.name(ui)
-            } else {
-                let pattern = ui
-                    .add(
-                        TextEdit::singleline(&mut self.pattern)
-                            .hint_text(tr(i18n::KEY_PATTERN))
-                            .desired_width(230.0),
-                    )
-                    .on_hover_text(tr(i18n::KEY_PATTERN_HELP));
-                pattern.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-            };
-            ui.separator();
-            action = self.bar.narrowing_ui(ui);
-            if ui.button(tr(i18n::SEARCH)).clicked() || enter {
-                action = Some(Action::Search);
-            }
-            action = action.or(self.bar.switch_link(ui));
+            // List and Tree go first, on the right, so the rest takes what is left and wraps in
+            // whole pieces instead of running under them.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (mode, name) in [
                     (ViewMode::List, i18n::VIEW_LIST),
@@ -269,6 +254,28 @@ impl KeysView {
                         link.send(RedisCmd::SetMode(mode));
                     }
                 }
+                wrap::row(ui, |ui| {
+                    let enter = wrap::together(ui, "name", |ui| {
+                        if self.bar.visual {
+                            self.bar.name(ui)
+                        } else {
+                            let pattern = ui
+                                .add(
+                                    TextEdit::singleline(&mut self.pattern)
+                                        .hint_text(tr(i18n::KEY_PATTERN))
+                                        .desired_width(230.0),
+                                )
+                                .on_hover_text(tr(i18n::KEY_PATTERN_HELP));
+                            pattern.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+                        }
+                    });
+                    ui.separator();
+                    action = wrap::together(ui, "narrowing", |ui| self.bar.narrowing_ui(ui));
+                    if ui.button(tr(i18n::SEARCH)).clicked() || enter {
+                        action = Some(Action::Search);
+                    }
+                    action = action.or(self.bar.switch_link(ui));
+                });
             });
         });
         match action {
@@ -679,8 +686,9 @@ mod tests {
                 (view, link),
             );
         h.run_steps(2);
-        // The first row, below the two rows of the search.
-        let at = Pos2::new(300.0, 82.0);
+        // The first row, just below the search rows, which end with "New key".
+        let below = h.get_by_label(tr(i18n::NEW_KEY)).rect().bottom();
+        let at = Pos2::new(300.0, below + 20.0);
         h.hover_at(at);
         for pressed in [true, false] {
             h.event(eframe::egui::Event::PointerButton {

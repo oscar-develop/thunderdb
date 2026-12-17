@@ -15,3 +15,4 @@ pub mod table;
 pub mod tabs;
 pub mod tree_view;
 pub mod value_view;
+pub mod wrap;

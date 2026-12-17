@@ -30,6 +30,7 @@ use crate::widgets::icons;
 use crate::widgets::table::{
     Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
 };
+use crate::widgets::wrap;
 
 const PAGE_SIZES: [usize; 4] = [100, 500, 1_000, 5_000];
 /// How long typing must stop before the search runs.
@@ -968,7 +969,8 @@ impl DataTab {
                 action = Some(FilterAction::Apply);
             }
         }
-        ui.horizontal(|ui| {
+        // The row wraps when it is too long, as with a large zoom or a long translation.
+        wrap::row(ui, |ui| {
             if ui
                 .button(format!("+ {}", tr(i18n::ADD_CONDITION)))
                 .clicked()
@@ -978,9 +980,11 @@ impl DataTab {
                 draft.conditions.push(Condition::new(meta, column));
             }
             if draft.conditions.len() > 1 {
-                ui.label(tr(i18n::MATCH));
-                ui.radio_value(&mut draft.any, false, tr(i18n::MATCH_ALL));
-                ui.radio_value(&mut draft.any, true, tr(i18n::MATCH_ANY));
+                wrap::together(ui, "match", |ui| {
+                    ui.label(tr(i18n::MATCH));
+                    ui.radio_value(&mut draft.any, false, tr(i18n::MATCH_ALL));
+                    ui.radio_value(&mut draft.any, true, tr(i18n::MATCH_ANY));
+                });
             }
             if !draft.conditions.is_empty() {
                 let pending = draft.sql(meta) != self.applied;

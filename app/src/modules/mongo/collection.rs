@@ -32,6 +32,7 @@ use crate::widgets::table::{
     Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
 };
 use crate::widgets::value_view::ValueViewer;
+use crate::widgets::wrap;
 use thunderdb_core::layout::Layout as Prefs;
 use thunderdb_mongo::complete::STAGES;
 use thunderdb_mongo::complete::Target;
@@ -623,15 +624,19 @@ impl CollectionTab {
                     action = self.visual.rows(ui, self.id, &fields, self.filtered());
                 }
                 ui.horizontal(|ui| {
-                    let set = self.query.options_set();
-                    let options = if set > 0 {
-                        format!("{} ({set})", tr(i18n::MG_OPTIONS))
-                    } else {
-                        tr(i18n::MG_OPTIONS).to_owned()
-                    };
                     if self.visual.on {
+                        // The buttons on the right go first, so the conditions' controls take the
+                        // rest and wrap instead of running under them.
                         let first = self.first_field();
-                        action = action.or(self.visual.controls(ui, first.as_deref()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            run |= self.run_buttons(ui, link, layout, changed);
+                            run |= self.reset_button(ui);
+                            self.options_button(ui);
+                            ui.separator();
+                            wrap::row(ui, |ui| {
+                                action = action.or(self.visual.controls(ui, first.as_deref()));
+                            });
+                        });
                     } else {
                         ui.add_sized(
                             [filter_bar::PREFIX, 20.0],
@@ -654,25 +659,11 @@ impl CollectionTab {
                         run |= enter;
                         query_bar::info(ui, tr(i18n::MG_HELP_FILTER));
                         action = action.or(self.visual.back_link(ui));
+                        ui.separator();
+                        self.options_button(ui);
+                        run |= self.reset_button(ui);
+                        run |= self.run_buttons(ui, link, layout, changed);
                     }
-                    ui.separator();
-                    if ui
-                        .selectable_label(self.options_open, options)
-                        .on_hover_text(tr(i18n::MG_OPTIONS_HELP))
-                        .clicked()
-                    {
-                        self.options_open = !self.options_open;
-                    }
-                    if ui
-                        .button(tr(i18n::MG_RESET))
-                        .on_hover_text(tr(i18n::MG_RESET_HELP))
-                        .clicked()
-                    {
-                        self.query = Query::default();
-                        self.visual.draft = Filter::default();
-                        run = true;
-                    }
-                    run |= self.run_buttons(ui, link, layout, changed);
                 });
                 if self.options_open {
                     ui.add_space(2.0);
@@ -806,6 +797,36 @@ impl CollectionTab {
             *changed = true;
         }
         run
+    }
+
+    /// Opens and closes the find options; it says how many are set.
+    fn options_button(&mut self, ui: &mut Ui) {
+        let set = self.query.options_set();
+        let options = if set > 0 {
+            format!("{} ({set})", tr(i18n::MG_OPTIONS))
+        } else {
+            tr(i18n::MG_OPTIONS).to_owned()
+        };
+        if ui
+            .selectable_label(self.options_open, options)
+            .on_hover_text(tr(i18n::MG_OPTIONS_HELP))
+            .clicked()
+        {
+            self.options_open = !self.options_open;
+        }
+    }
+
+    /// Clears the filter and the options. `true` if a run is requested.
+    fn reset_button(&mut self, ui: &mut Ui) -> bool {
+        let clicked = ui
+            .button(tr(i18n::MG_RESET))
+            .on_hover_text(tr(i18n::MG_RESET_HELP))
+            .clicked();
+        if clicked {
+            self.query = Query::default();
+            self.visual.draft = Filter::default();
+        }
+        clicked
     }
 
     /// History and Run, to the right of the filter row or the stages. `true` if
