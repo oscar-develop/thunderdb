@@ -41,6 +41,8 @@ pub struct Page {
     pub cells: Vec<Cells>,
     /// Fields seen in the page, with the nested ones (`address.city`), to suggest them.
     pub fields: Vec<String>,
+    /// What each of `fields` holds, for the visual filter.
+    pub classes: Vec<crate::filter::Class>,
     /// Indented JSON of each document, for the JSON view.
     pub json: Vec<crate::view::JsonDoc>,
     /// There are more documents after this page.
@@ -72,8 +74,10 @@ impl Page {
             *n &= s;
         }
         let json = docs.iter().map(crate::view::JsonDoc::new).collect();
+        let fields = field_paths(&docs);
         Self {
-            fields: field_paths(&docs),
+            classes: crate::filter::classes(&docs, &fields),
+            fields,
             columns,
             numeric,
             json,

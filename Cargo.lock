@@ -5010,6 +5010,7 @@ dependencies = [
  "futures-util",
  "log",
  "mongodb",
+ "serde",
  "serde_json",
  "tempfile",
  "thunderdb-core",

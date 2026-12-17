@@ -6,19 +6,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Button, ComboBox, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Role,
-    ScrollArea, Spinner, Ui, WidgetInfo,
+    Align, Button, ComboBox, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, RichText,
+    Role, ScrollArea, Spinner, Ui, WidgetInfo,
 };
 use thunderdb_core::UiError;
 use thunderdb_core::value::ValueDoc;
-use thunderdb_mongo::bson::Document;
+use thunderdb_mongo::bson::{Bson, Document, doc};
 use thunderdb_mongo::docs::{self, Page};
+use thunderdb_mongo::filter::{self, Filter};
 use thunderdb_mongo::session::{Find, MongoCmd, Source, Written};
 use tokio::sync::oneshot;
 
 use super::Link;
 use super::admin::{AdminPanel, Section};
 use super::docview::{CardAction, Cards, DocView};
+use super::filter_bar::{self, Action, VisualFilter};
 use super::query_bar::{self, Assist, Query};
 use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
@@ -26,13 +28,25 @@ use crate::theme::{self, dialog, palette};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::editor::{CodeEditor, highlight_json};
 use crate::widgets::saved::{self, Pick};
-use crate::widgets::table::{Cell, CellKind, Column, TableEvent, TableSource, TableState};
+use crate::widgets::table::{
+    Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
+};
 use crate::widgets::value_view::ValueViewer;
 use thunderdb_core::layout::Layout as Prefs;
 use thunderdb_mongo::complete::STAGES;
 use thunderdb_mongo::complete::Target;
 
 const PAGE_SIZES: [usize; 5] = [20, 50, 100, 500, 1_000];
+
+/// Entries of the menus of a cell and of a header.
+mod menu {
+    pub const FILTER: usize = 0;
+    pub const EXCLUDE: usize = 1;
+    pub const COPY: usize = 2;
+    pub const SORT_ASC: usize = 10;
+    pub const SORT_DESC: usize = 11;
+    pub const SORT_NONE: usize = 12;
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -90,6 +104,16 @@ pub struct CollectionTab {
     read_only: bool,
     mode: Mode,
     query: Query,
+    /// The filter built with conditions, and whether it is the one showing.
+    visual: VisualFilter,
+    /// The search of the page showing, to count what matches it.
+    applied: Option<Box<Find>>,
+    /// The documents that match the filter are counted once the page arrives.
+    want_count: bool,
+    /// Something outside the bar (a cell's menu) asks to run the search.
+    rerun: bool,
+    /// The filter remembered in the profile has been taken back.
+    restored: bool,
     options_open: bool,
     assist: Assist,
     /// The collection's fields seen in the last page, to suggest them.
@@ -140,6 +164,11 @@ impl CollectionTab {
             read_only,
             mode: Mode::Find,
             query: Query::default(),
+            visual: VisualFilter::default(),
+            applied: None,
+            want_count: false,
+            rerun: false,
+            restored: false,
             options_open: false,
             assist: Assist::default(),
             fields: Vec::new(),
@@ -192,6 +221,8 @@ impl CollectionTab {
         );
         copy.mode = self.mode;
         copy.query = self.query.clone();
+        copy.visual = self.visual.copy();
+        copy.restored = true;
         copy.options_open = self.options_open;
         copy.fields.clone_from(&self.fields);
         copy.pipeline.text.clone_from(&self.pipeline.text);
@@ -224,6 +255,9 @@ impl CollectionTab {
         match result {
             Ok(page) => {
                 // The new fields are added: a filtered page doesn't make the others be forgotten.
+                self.visual.learn(&page);
+                self.want_count =
+                    self.mode == Mode::Find && self.filtered() && self.count.is_none();
                 for field in &page.fields {
                     if !self.fields.contains(field) && self.fields.len() < 2_000 {
                         self.fields.push(field.clone());
@@ -367,17 +401,121 @@ impl CollectionTab {
         self.notice = None;
         self.panel = None;
         match self.source(self.skip, self.page_size) {
-            Ok(source) => self.send(link, Work::Page, |tab, run| MongoCmd::Page {
-                tab,
-                run,
-                source,
-            }),
+            Ok(source) => {
+                self.applied = match &source {
+                    Source::Find(find) => Some(find.clone()),
+                    Source::Aggregate { .. } => None,
+                };
+                self.send(link, Work::Page, |tab, run| MongoCmd::Page {
+                    tab,
+                    run,
+                    source,
+                });
+            }
             Err(e) => self.error = Some(e),
         }
     }
 
     pub fn reload(&mut self, link: &Link) {
         self.load(link);
+    }
+
+    /// Nothing is running, or only a count that a new page can interrupt.
+    fn interruptible(&self) -> bool {
+        matches!(self.running, None | Some((_, Work::Count, _)))
+    }
+
+    /// The page showing comes from a search with a filter.
+    fn filtered(&self) -> bool {
+        self.applied.as_ref().is_some_and(|f| !f.filter.is_empty())
+    }
+
+    /// Where the collection's last filter is remembered in the profile.
+    fn filter_key(&self) -> String {
+        format!("mongo.{}.{}", self.database, self.collection)
+    }
+
+    /// Counts the documents that match the filter of the page showing.
+    fn count_matching(&mut self, link: &Link) {
+        let Some(mut find) = self.applied.clone() else {
+            return;
+        };
+        find.skip = 0;
+        find.limit = 0;
+        self.send(link, Work::Count, |tab, run| MongoCmd::Count {
+            tab,
+            run,
+            find,
+        });
+    }
+
+    /// Back to the conditions from the written filter. `true` if the search has to run again
+    /// because the filter changes.
+    fn back_to_visual(&mut self) -> bool {
+        self.visual.on = true;
+        self.query.filter = self.visual.text();
+        let filter = docs::parse(&self.query.filter).unwrap_or_default();
+        self.applied.as_ref().map(|f| &f.filter) != Some(&filter)
+    }
+
+    /// How many documents there are, or match the filter, once counted.
+    fn count_label(&self, ui: &mut Ui) {
+        match self.count {
+            Some(count) if self.filtered() => {
+                ui.label(i18n::count(
+                    count as usize,
+                    i18n::MG_MATCHING_ONE,
+                    i18n::MG_MATCHING,
+                ));
+            }
+            Some(count) => {
+                ui.label(i18n::count(count as usize, i18n::MG_DOC_ONE, i18n::MG_DOCS));
+            }
+            None => {
+                ui.weak(tr(i18n::COUNTING));
+            }
+        }
+    }
+
+    /// What the filter bar asked for, and the question of going back to the conditions. `true` if
+    /// the search has to run.
+    fn filter_action(&mut self, ui: &Ui, action: Option<Action>) -> bool {
+        let mut run = false;
+        match action {
+            Some(Action::Run) => run = true,
+            Some(Action::ToQuery) => self.visual.write_query(&mut self.query.filter),
+            Some(Action::ToVisual) if self.visual.untouched(&self.query.filter) => {
+                run = self.back_to_visual();
+            }
+            Some(Action::ToVisual) => {
+                self.visual.leave = Some(Confirm::new(
+                    tr(i18n::LEAVE_SQL_TITLE),
+                    tr(i18n::MG_LEAVE_QUERY_BODY),
+                    tr(i18n::LEAVE_SQL),
+                ));
+            }
+            None => {}
+        }
+        if let Some(confirm) = &mut self.visual.leave {
+            match confirm.show(ui.ctx()) {
+                Some(true) => {
+                    self.visual.leave = None;
+                    run = self.back_to_visual();
+                }
+                Some(false) => self.visual.leave = None,
+                None => {}
+            }
+        }
+        run
+    }
+
+    /// The field a new condition starts on: the column selected in the table, which is likely
+    /// the one of interest.
+    fn first_field(&self) -> Option<String> {
+        let page = self.page.as_ref();
+        page.and_then(|p| p.columns.get(self.table.column))
+            .or_else(|| self.fields.first())
+            .cloned()
     }
 
     /// `layout` is the profile's preferences (history and pinned); `changed` is set to
@@ -392,6 +530,11 @@ impl CollectionTab {
     ) {
         let margin = Margin::symmetric(10, 6);
         let mut run = false;
+        if !std::mem::replace(&mut self.restored, true)
+            && let Some(saved) = layout.filters.get(&self.filter_key())
+        {
+            self.visual.restore(saved, &mut self.query.filter);
+        }
         Panel::top("mg-collection-tools")
             .frame(Frame::new().inner_margin(margin))
             .show(ui, |ui| run = self.tools(ui, link, layout, changed));
@@ -402,10 +545,17 @@ impl CollectionTab {
         if !self.started {
             self.load(link);
         }
-        if run && self.running.is_none() {
+        if run && self.interruptible() {
             self.skip = 0;
             self.count = None;
+            self.want_count = false;
             self.load(link);
+        }
+        if self.want_count && self.running.is_none() {
+            self.want_count = false;
+            if self.mode == Mode::Find && self.filtered() && self.count.is_none() {
+                self.count_matching(link);
+            }
         }
         Panel::bottom("mg-collection-status")
             .frame(Frame::new().inner_margin(margin))
@@ -428,7 +578,7 @@ impl CollectionTab {
 
     /// Top bar. `true` if a run is requested.
     fn tools(&mut self, ui: &mut Ui, link: &Link, layout: &mut Prefs, changed: &mut bool) -> bool {
-        let mut run = false;
+        let mut run = std::mem::take(&mut self.rerun);
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{}.", self.database)).weak());
             ui.add_space(-ui.spacing().item_spacing.x);
@@ -468,30 +618,44 @@ impl CollectionTab {
         let fields = self.fields.clone();
         match self.mode {
             Mode::Find => {
+                let mut action = None;
+                if self.visual.on {
+                    action = self.visual.rows(ui, self.id, &fields, self.filtered());
+                }
                 ui.horizontal(|ui| {
-                    ui.label(tr(i18n::MG_FILTER));
                     let set = self.query.options_set();
                     let options = if set > 0 {
                         format!("{} ({set})", tr(i18n::MG_OPTIONS))
                     } else {
                         tr(i18n::MG_OPTIONS).to_owned()
                     };
-                    // What's on the right is measured first so the filter takes the rest.
-                    let right = 470.0;
-                    let width = (ui.available_width() - right).max(200.0);
-                    let id = Id::unique(("mg-filter", self.id));
-                    let (_, enter) = self.assist.line(
-                        ui,
-                        id,
-                        Target::Filter,
-                        &mut self.query.filter,
-                        &fields,
-                        "{ \"edad\": { \"$gte\": 30 } }",
-                        width,
-                        tr(i18n::MG_FILTER),
-                    );
-                    run |= enter;
-                    query_bar::info(ui, tr(i18n::MG_HELP_FILTER));
+                    if self.visual.on {
+                        let first = self.first_field();
+                        action = action.or(self.visual.controls(ui, first.as_deref()));
+                    } else {
+                        ui.add_sized(
+                            [filter_bar::PREFIX, 20.0],
+                            Label::new(RichText::new(tr(i18n::MG_FILTER)).weak()),
+                        );
+                        // What's on the right is measured first so the filter takes the rest.
+                        let right = 470.0;
+                        let width = (ui.available_width() - right).max(200.0);
+                        let id = Id::unique(("mg-filter", self.id));
+                        let (_, enter) = self.assist.line(
+                            ui,
+                            id,
+                            Target::Filter,
+                            &mut self.query.filter,
+                            &fields,
+                            "{ \"edad\": { \"$gte\": 30 } }",
+                            width,
+                            tr(i18n::MG_FILTER),
+                        );
+                        run |= enter;
+                        query_bar::info(ui, tr(i18n::MG_HELP_FILTER));
+                        action = action.or(self.visual.back_link(ui));
+                    }
+                    ui.separator();
                     if ui
                         .selectable_label(self.options_open, options)
                         .on_hover_text(tr(i18n::MG_OPTIONS_HELP))
@@ -505,6 +669,7 @@ impl CollectionTab {
                         .clicked()
                     {
                         self.query = Query::default();
+                        self.visual.draft = Filter::default();
                         run = true;
                     }
                     run |= self.run_buttons(ui, link, layout, changed);
@@ -553,6 +718,7 @@ impl CollectionTab {
                         });
                     }
                 }
+                run |= self.filter_action(ui, action);
             }
             Mode::Aggregate => {
                 ui.horizontal(|ui| {
@@ -621,6 +787,19 @@ impl CollectionTab {
             }
             _ => {}
         }
+        if run && self.mode == Mode::Find {
+            if self.visual.on {
+                self.query.filter = self.visual.text();
+            }
+            match self.visual.saved(&self.query.filter) {
+                Some(saved) => {
+                    layout.filters.insert(self.filter_key(), saved);
+                }
+                None => {
+                    layout.filters.remove(&self.filter_key());
+                }
+            }
+        }
         if run {
             let (key, text) = (self.saved_key(), self.saved_text());
             layout.remember(&key, &text);
@@ -639,7 +818,7 @@ impl CollectionTab {
         changed: &mut bool,
     ) -> bool {
         let mut run = false;
-        let idle = self.running.is_none();
+        let idle = self.interruptible();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.running.is_some() && ui.button(tr(i18n::CANCEL)).clicked() {
                 link.send(MongoCmd::Cancel(self.id));
@@ -664,6 +843,10 @@ impl CollectionTab {
                 match self.mode {
                     Mode::Find => {
                         self.query = Query::from_text(&text);
+                        // A filter the conditions don't give is shown written.
+                        if self.visual.on && self.query.filter.trim() != self.visual.text() {
+                            self.visual.on = false;
+                        }
                         self.options_open |= self.query.options_set() > 0;
                     }
                     _ => self.pipeline.text = text,
@@ -696,12 +879,14 @@ impl CollectionTab {
 
     fn status(&mut self, ui: &mut Ui, link: &Link, cx: &AppCx) {
         let idle = self.running.is_none();
+        // Moving through the pages interrupts the count.
+        let paging = self.interruptible();
         let p = palette(ui);
         ui.horizontal(|ui| {
             let shown = self.page.as_ref().map_or(0, |pg| pg.docs.len());
             let more = self.page.as_ref().is_some_and(|pg| pg.more);
             if ui
-                .add_enabled(idle && self.skip > 0, Button::new("<"))
+                .add_enabled(paging && self.skip > 0, Button::new("<"))
                 .on_hover_text(tr(i18n::PREVIOUS_PAGE))
                 .clicked()
             {
@@ -715,7 +900,7 @@ impl CollectionTab {
                 number(first + shown)
             ));
             if ui
-                .add_enabled(idle && more, Button::new(">"))
+                .add_enabled(paging && more, Button::new(">"))
                 .on_hover_text(tr(i18n::NEXT_PAGE))
                 .clicked()
             {
@@ -730,14 +915,14 @@ impl CollectionTab {
                         ui.selectable_value(&mut size, option, number(option));
                     }
                 });
-            if size != self.page_size && idle {
+            if size != self.page_size && paging {
                 self.page_size = size;
                 self.skip = 0;
                 self.load(link);
             }
             ui.separator();
-            if let Some(count) = self.count {
-                ui.label(i18n::count(count as usize, i18n::MG_DOC_ONE, i18n::MG_DOCS));
+            if self.count.is_some() || self.running.is_some_and(|r| r.1 == Work::Count) {
+                self.count_label(ui);
             } else if self.mode == Mode::Find
                 && ui
                     .add_enabled(idle, Button::new(tr(i18n::COUNT_ROWS)))
@@ -832,11 +1017,80 @@ impl CollectionTab {
             self.table = TableState::default();
         }
         let id = Id::unique(("mg-docs", self.id, ui.scope_id()));
-        let source = DocRows { page };
-        let event = self.table.show(ui, id, &mut self.widths, None, &source);
-        if let Some(TableEvent::Open { row, .. }) = event {
-            self.open(link, row);
+        let find = self.mode == Mode::Find;
+        let order = if find {
+            sort_of(&self.query.sort)
+        } else {
+            None
+        };
+        let sort = order.as_ref().and_then(|(field, descending)| {
+            let column = page.columns.iter().position(|c| c == field)?;
+            Some(Sort {
+                column,
+                descending: *descending,
+            })
+        });
+        let source = DocRows {
+            page,
+            find,
+            can: self.interruptible(),
+            order: order.clone(),
+        };
+        let event = self.table.show(ui, id, &mut self.widths, sort, &source);
+        match event {
+            Some(TableEvent::Open { row, .. }) => self.open(link, row),
+            Some(TableEvent::CellMenu { row, column, item }) => {
+                self.cell_action(ui, row, column, item);
+            }
+            Some(TableEvent::HeaderMenu { column, item }) => self.sort_by(ui, column, item),
+            Some(TableEvent::Sort(column)) if find && self.interruptible() => {
+                let name = page_column(self.page.as_ref(), column);
+                // Ascending, descending and without order, in turn.
+                let item = match &order {
+                    Some((field, false)) if Some(field) == name.as_ref() => menu::SORT_DESC,
+                    Some((field, true)) if Some(field) == name.as_ref() => menu::SORT_NONE,
+                    _ => menu::SORT_ASC,
+                };
+                self.sort_by(ui, column, item);
+            }
+            _ => {}
         }
+    }
+
+    /// "Filter by this value", "Exclude this value" and "Copy value" of a cell.
+    fn cell_action(&mut self, ui: &Ui, row: usize, column: usize, item: usize) {
+        let Some(page) = &self.page else {
+            return;
+        };
+        if item == menu::COPY {
+            ui.ctx().copy_text(copy_value(page, row, column));
+            return;
+        }
+        let Some(condition) = filter_bar::cell_condition(page, row, column, item == menu::EXCLUDE)
+        else {
+            return;
+        };
+        match self.visual.add(condition, &mut self.query.filter) {
+            Ok(()) => {
+                self.rerun = true;
+                ui.ctx().request_repaint();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The order of a header's menu, which goes in the search's sort.
+    fn sort_by(&mut self, ui: &Ui, column: usize, item: usize) {
+        let Some(name) = page_column(self.page.as_ref(), column) else {
+            return;
+        };
+        self.query.sort = match item {
+            menu::SORT_ASC => filter::to_text(&doc! { name: 1 }),
+            menu::SORT_DESC => filter::to_text(&doc! { name: -1 }),
+            _ => String::new(),
+        };
+        self.rerun = true;
+        ui.ctx().request_repaint();
     }
 
     fn card_action(&mut self, ui: &Ui, link: &Link, action: CardAction) {
@@ -1101,9 +1355,36 @@ impl CollectionTab {
         )
     }
 
+    /// As typed in the written filter.
     #[cfg(test)]
     pub fn set_filter(&mut self, text: &str) {
+        self.visual.on = false;
         self.query.filter = text.to_owned();
+    }
+
+    #[cfg(test)]
+    pub fn filter_text(&self) -> &str {
+        &self.query.filter
+    }
+
+    #[cfg(test)]
+    pub fn sort_text(&self) -> &str {
+        &self.query.sort
+    }
+
+    #[cfg(test)]
+    pub fn visual(&self) -> &VisualFilter {
+        &self.visual
+    }
+
+    #[cfg(test)]
+    pub fn visual_mut(&mut self) -> &mut VisualFilter {
+        &mut self.visual
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> Option<u64> {
+        self.count
     }
 
     #[cfg(test)]
@@ -1163,8 +1444,50 @@ fn widths(page: &Page, ui: &Ui) -> Vec<Column> {
         .collect()
 }
 
+fn page_column(page: Option<&Page>, column: usize) -> Option<String> {
+    page?.columns.get(column).cloned()
+}
+
+/// The field and direction of a sort by a single field: `{ "edad": -1 }`.
+fn sort_of(text: &str) -> Option<(String, bool)> {
+    let sort = docs::parse(text).ok()?;
+    if sort.len() != 1 {
+        return None;
+    }
+    let (field, direction) = sort.iter().next()?;
+    let descending = match direction {
+        Bson::Int32(n) => *n < 0,
+        Bson::Int64(n) => *n < 0,
+        Bson::Double(n) => *n < 0.0,
+        _ => return None,
+    };
+    Some((field.clone(), descending))
+}
+
+/// A cell's value as it is copied: texts without quotes, the rest as JSON.
+fn copy_value(page: &Page, row: usize, column: usize) -> String {
+    let Some(doc) = page.docs.get(row) else {
+        return String::new();
+    };
+    let Some(name) = page.columns.get(column) else {
+        return String::new();
+    };
+    match doc.get(name) {
+        Some(Bson::String(s)) => s.clone(),
+        Some(value) => {
+            serde_json::to_string(&value.clone().into_relaxed_extjson()).unwrap_or_default()
+        }
+        None => String::new(),
+    }
+}
+
 struct DocRows<'a> {
     page: &'a Page,
+    /// A search with filter and sort, not an aggregation.
+    find: bool,
+    /// A search can be started now.
+    can: bool,
+    order: Option<(String, bool)>,
 }
 
 impl TableSource for DocRows<'_> {
@@ -1192,19 +1515,36 @@ impl TableSource for DocRows<'_> {
     }
 
     fn copy_text(&self, row: usize, column: usize) -> String {
-        let Some(doc) = self.page.docs.get(row) else {
-            return String::new();
-        };
-        let Some(name) = self.page.columns.get(column) else {
-            return String::new();
-        };
-        match doc.get(name) {
-            Some(thunderdb_mongo::bson::Bson::String(s)) => s.clone(),
-            Some(value) => {
-                serde_json::to_string(&value.clone().into_relaxed_extjson()).unwrap_or_default()
-            }
-            None => String::new(),
+        copy_value(self.page, row, column)
+    }
+
+    fn cell_menu(&self, _row: usize, _column: usize) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        if self.find {
+            items.push(MenuItem::new(menu::FILTER, tr(i18n::FILTER_BY_VALUE)).enabled(self.can));
+            items.push(MenuItem::new(menu::EXCLUDE, tr(i18n::EXCLUDE_VALUE)).enabled(self.can));
         }
+        let copy = MenuItem::new(menu::COPY, tr(i18n::COPY_VALUE));
+        items.push(if self.find { copy.separated() } else { copy });
+        items
+    }
+
+    fn header_menu(&self, column: usize) -> Vec<MenuItem> {
+        if !self.find {
+            return Vec::new();
+        }
+        let name = self.page.columns.get(column);
+        let on = |descending: bool| {
+            self.order
+                .as_ref()
+                .is_some_and(|(f, d)| Some(f) == name && *d == descending)
+        };
+        let sorted = self.order.as_ref().is_some_and(|(f, _)| Some(f) == name);
+        vec![
+            MenuItem::new(menu::SORT_ASC, tr(i18n::SORT_ASC)).enabled(self.can && !on(false)),
+            MenuItem::new(menu::SORT_DESC, tr(i18n::SORT_DESC)).enabled(self.can && !on(true)),
+            MenuItem::new(menu::SORT_NONE, tr(i18n::SORT_NONE)).enabled(self.can && sorted),
+        ]
     }
 }
 

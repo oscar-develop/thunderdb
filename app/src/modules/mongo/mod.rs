@@ -5,6 +5,7 @@ mod admin;
 mod collection;
 mod console;
 mod docview;
+mod filter_bar;
 mod query_bar;
 
 use std::borrow::Cow;
@@ -726,6 +727,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use std::sync::Arc;
+    use thunderdb_mongo::filter::{Class, Condition, Filter, Op};
 
     type H = Harness<'static, MongoView>;
 
@@ -894,6 +896,275 @@ mod tests {
         until(&mut h, "drop", |v| {
             !console(v).is_running() && console(v).has_reply()
         });
+        drop(h);
+        drop(runtime);
+    }
+    fn tab_mut(view: &mut MongoView) -> &mut CollectionTab {
+        match view.tabs.get_mut(view.active) {
+            Some(Pane::Collection(t)) => t,
+            _ => panic!("collection tab missing"),
+        }
+    }
+
+    /// Connected to the test server, with `database.name` open and its first page read.
+    fn open(
+        database: &str,
+        name: &str,
+        docs: Vec<thunderdb_mongo::bson::Document>,
+    ) -> (tokio::runtime::Runtime, H) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let module = thunderdb_mongo::MongoModule;
+        let mut profile = Profile::new(&module);
+        profile.config.insert("port".into(), 27040.into());
+        runtime.block_on(async {
+            let target = Target::new(&profile, &HashMap::new()).unwrap();
+            let client = target.client().await.unwrap();
+            let db = client.database(database);
+            db.drop().await.unwrap();
+            db.collection(name).insert_many(docs).await.unwrap();
+        });
+        let cx = AppCx {
+            runtime: runtime.handle().clone(),
+            waker: Arc::new(|| {}),
+        };
+        profile.config.insert("database".into(), database.into());
+        module.profile_schema().normalize(&mut profile.config);
+        let view = MongoView::new(&profile, &HashMap::new(), &cx);
+        let mut h = Harness::builder()
+            .with_size(vec2(1400.0, 900.0))
+            .build_ui_state(
+                |ui, v: &mut MongoView| {
+                    while v.poll(Duration::from_millis(5)) {}
+                    ConnectionView::ui(v, ui);
+                },
+                view,
+            );
+        until(&mut h, "conectar", |v| {
+            v.tree.len() > 1 && !v.tree.is_loading() && v.status() == ConnStatus::Connected
+        });
+        h.state_mut()
+            .open_collection(database.into(), name.into(), false);
+        until(&mut h, "page", |v| {
+            !collection_running(v) && collection(v).page().is_some()
+        });
+        (runtime, h)
+    }
+
+    /// Only a page or a write counts: the count of what matches may go on.
+    fn collection_running(view: &MongoView) -> bool {
+        collection(view).is_running() && collection(view).count().is_none()
+    }
+
+    /// Waits for the page of the filter, and the count of what matches it.
+    fn found(h: &mut H, what: &str) -> usize {
+        until(h, what, |v| {
+            let tab = collection(v);
+            !tab.is_running() && tab.page().is_some()
+        });
+        let tab = collection(h.state());
+        let docs = tab.page().unwrap().docs.len();
+        if !tab.filter_text().trim().is_empty() {
+            assert_eq!(tab.count(), Some(docs as u64), "{what}");
+        }
+        docs
+    }
+
+    fn apply(h: &mut H, any: bool, conditions: Vec<Condition>) -> usize {
+        tab_mut(h.state_mut()).visual_mut().draft = Filter { any, conditions };
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::MG_RUN)).click();
+        h.run_steps(2);
+        found(h, "filtro")
+    }
+
+    fn condition(field: &str, class: Class, op: Op, value: &str) -> Condition {
+        Condition {
+            field: field.into(),
+            class,
+            op,
+            value: value.into(),
+            value2: String::new(),
+        }
+    }
+
+    fn right_click(h: &mut H, at: egui::Pos2) {
+        h.hover_at(at);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+    }
+
+    /// The table's header of a field: the lowest node with its name, below the filter's.
+    fn header(h: &H, field: &str) -> egui::Rect {
+        h.query_all_by_label(field)
+            .map(|n| n.rect())
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap()
+    }
+
+    /// Centre of the cell `row` rows below the header of `field`.
+    fn cell_at(h: &H, field: &str, row: usize) -> egui::Pos2 {
+        let header = header(h, field);
+        egui::pos2(
+            header.center().x,
+            header.bottom() + 24.0 * row as f32 + 12.0,
+        )
+    }
+
+    #[test]
+    #[ignore = "needs the MongoDB from dev/compose.yaml"]
+    fn visual_filter_from_the_interface() {
+        use thunderdb_mongo::bson::{DateTime, doc};
+        let day = |text: &str| DateTime::parse_rfc3339_str(text).unwrap();
+        let docs = vec![
+            doc! { "_id": 1, "nombre": "Ana", "edad": 30, "alta": day("2024-05-01T10:00:00Z"), "activo": true, "ciudad": "Lleida" },
+            doc! { "_id": 2, "nombre": "a.b", "edad": 45, "alta": day("2024-05-02T00:00:00Z"), "activo": false, "ciudad": "Barcelona" },
+            doc! { "_id": 3, "nombre": "O'Neil", "edad": 22, "alta": day("2023-12-31T23:00:00Z"), "activo": true },
+            doc! { "_id": 4, "nombre": "50%", "edad": 61.5, "alta": day("2024-06-15T00:00:00Z"), "activo": null, "ciudad": null },
+            doc! { "_id": 5, "nombre": "ana maría", "edad": 30, "alta": day("2024-05-01T23:59:00Z"), "activo": false, "ciudad": "Lleida" },
+        ];
+        let (runtime, mut h) = open("thunderdb_filtro_ui", "personas", docs);
+        assert_eq!(collection(h.state()).page().unwrap().docs.len(), 5);
+
+        // The conditions show by default. A new one, typed and with Enter: without case.
+        h.get_by_label(&format!("+ {}", tr(i18n::ADD_CONDITION)))
+            .click();
+        h.run_steps(2);
+        let visual = collection(h.state()).visual();
+        assert!(visual.on);
+        assert_eq!(visual.draft.conditions.len(), 1);
+        assert_eq!(visual.class("nombre"), Class::Text);
+        assert_eq!(visual.class("edad"), Class::Number);
+        assert_eq!(visual.class("alta"), Class::Date);
+        assert_eq!(visual.class("activo"), Class::Bool);
+        tab_mut(h.state_mut()).visual_mut().draft.conditions[0] =
+            Condition::new("nombre", Class::Text);
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::INCOMPLETE));
+        let value = h.get_by_label(tr(i18n::VALUE_HINT));
+        value.focus();
+        value.type_text("ANA");
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "contiene ana"), 2);
+        assert!(h.query_by_label_contains(tr(i18n::MG_MATCHING)).is_some());
+
+        // A dot or a % are not wildcards.
+        let text = |op, value| condition("nombre", Class::Text, op, value);
+        assert_eq!(apply(&mut h, false, vec![text(Op::Contains, ".")]), 1);
+        assert_eq!(apply(&mut h, false, vec![text(Op::EndsWith, "%")]), 1);
+        assert_eq!(
+            apply(&mut h, false, vec![text(Op::InList, "Ana, O'Neil")]),
+            2
+        );
+        // A day is the whole day; "after" it starts the next one.
+        let date = |op, value| condition("alta", Class::Date, op, value);
+        assert_eq!(
+            apply(&mut h, false, vec![date(Op::Equals, "2024-05-01")]),
+            2
+        );
+        assert_eq!(
+            apply(&mut h, false, vec![date(Op::Greater, "2024-05-01")]),
+            2
+        );
+        assert_eq!(
+            apply(&mut h, false, vec![date(Op::LessOrEqual, "2023-12-31")]),
+            1
+        );
+        let mut between = condition("edad", Class::Number, Op::Between, "25");
+        between.value2 = "50".into();
+        assert_eq!(apply(&mut h, false, vec![between.clone()]), 3);
+        let number = |op, value| condition("edad", Class::Number, op, value);
+        assert_eq!(apply(&mut h, false, vec![number(Op::Greater, "60")]), 1);
+        assert_eq!(
+            apply(
+                &mut h,
+                false,
+                vec![condition("activo", Class::Bool, Op::IsTrue, "")]
+            ),
+            2
+        );
+        // Without the field, and with it null, are not the same.
+        let city = |op, value| condition("ciudad", Class::Text, op, value);
+        assert_eq!(apply(&mut h, false, vec![city(Op::NotExists, "")]), 1);
+        assert_eq!(apply(&mut h, false, vec![city(Op::IsNull, "")]), 1);
+        // "Not equal" takes the documents without the value too.
+        assert_eq!(apply(&mut h, false, vec![city(Op::NotEquals, "Lleida")]), 3);
+        // Any of them.
+        let either = vec![city(Op::Equals, "Lleida"), number(Op::Less, "25")];
+        assert_eq!(apply(&mut h, true, either.clone()), 3);
+        assert_eq!(apply(&mut h, false, either), 0);
+
+        // The last filter is remembered in the profile.
+        let key = "mongo.thunderdb_filtro_ui.personas";
+        assert!(h.state().layout.filters[key].contains("ciudad"));
+
+        // To the written query, which has the conditions' filter.
+        assert_eq!(apply(&mut h, false, vec![between]), 3);
+        h.get_by_label(tr(i18n::MG_WRITE_QUERY)).click();
+        h.run_steps(2);
+        let tab = collection(h.state());
+        assert!(!tab.visual().on);
+        assert_eq!(
+            tab.filter_text(),
+            r#"{ "edad": { "$gte": 25, "$lte": 50 } }"#
+        );
+        // Changed by hand, going back asks first.
+        tab_mut(h.state_mut()).set_filter(r#"{ "edad": { "$gte": 40 } }"#);
+        h.get_by_label(tr(i18n::MG_RUN)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "escrita"), 2);
+        h.get_by_label(tr(i18n::VISUAL_FILTER)).click();
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::LEAVE_SQL_TITLE));
+        h.get_by_label(tr(i18n::LEAVE_SQL)).click();
+        h.run_steps(2);
+        assert!(collection(h.state()).visual().on);
+        assert_eq!(found(&mut h, "volver"), 3);
+
+        // From the cells: filter by a value, then exclude another.
+        h.get_by_label(tr(i18n::MG_RESET)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "todo"), 5);
+        assert!(!h.state().layout.filters.contains_key(key));
+        let at = cell_at(&h, "ciudad", 0);
+        right_click(&mut h, at);
+        h.get_by_label(tr(i18n::FILTER_BY_VALUE)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "por valor"), 2);
+        let at = cell_at(&h, "nombre", 0);
+        right_click(&mut h, at);
+        h.get_by_label(tr(i18n::EXCLUDE_VALUE)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "excluir"), 1);
+        let tab = collection(h.state());
+        assert_eq!(tab.visual().draft.conditions.len(), 2);
+        assert_eq!(tab.page().unwrap().docs[0].get_i32("_id"), Ok(5));
+
+        // Sorted from a header's menu.
+        h.get_by_label(tr(i18n::MG_RESET)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "todo"), 5);
+        let at = header(&h, "edad").center();
+        right_click(&mut h, at);
+        h.get_by_label(tr(i18n::SORT_DESC)).click();
+        h.run_steps(2);
+        assert_eq!(found(&mut h, "orden"), 5);
+        let tab = collection(h.state());
+        assert_eq!(tab.sort_text(), r#"{ "edad": -1 }"#);
+        assert_eq!(tab.page().unwrap().docs[0].get_i32("_id"), Ok(4));
         drop(h);
         drop(runtime);
     }

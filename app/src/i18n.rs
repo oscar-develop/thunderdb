@@ -238,6 +238,19 @@ texts! {
 
 // MongoDB
 texts! {
+    MG_WRITE_QUERY = "Escribir consulta", "Escriu la consulta", "Write query";
+    MG_WRITE_QUERY_HELP = "Pasa al campo de filtro en JSON con la consulta de estas condiciones, para cambiarla a mano", "Passa al camp de filtre en JSON amb la consulta d'aquestes condicions, per canviar-la a mà", "Switches to the JSON filter field with these conditions' query, to change it by hand";
+    MG_VISUAL_HELP = "Vuelve a las condiciones: campo, operador y valor, sin escribir JSON", "Torna a les condicions: camp, operador i valor, sense escriure JSON", "Back to the conditions: field, operator and value, without writing JSON";
+    MG_LEAVE_QUERY_BODY = "Se perderá la consulta que has escrito: el filtro visual no puede representarla.", "Es perdrà la consulta que has escrit: el filtre visual no la pot representar.", "The query you wrote will be lost: the visual filter can't represent it.";
+    MG_MATCHING = "documentos cumplen el filtro", "documents compleixen el filtre", "documents match the filter";
+    MG_MATCHING_ONE = "documento cumple el filtro", "document compleix el filtre", "document matches the filter";
+    MG_FIELD = "Campo", "Camp", "Field";
+    MG_NO_FIELDS = "Aún no se conoce ningún campo", "Encara no es coneix cap camp", "No field is known yet";
+    MG_DATE_HINT = "2024-05-31", "2024-05-31", "2024-05-31";
+    MG_JSON_HINT = "valor en JSON", "valor en JSON", "JSON value";
+    OR_WORD = "o", "o", "or";
+    OP_EXISTS = "existe", "existeix", "exists";
+    OP_NOT_EXISTS = "no existe", "no existeix", "does not exist";
     MG_AGGREGATE = "Agregación", "Agregació", "Aggregation";
     MG_CONSOLE = "Consola", "Consola", "Console";
     MG_CONSOLE_HELP = "Abre una consola de comandos en la base de datos seleccionada", "Obre una consola d'ordres a la base de dades seleccionada", "Opens a command console on the selected database";

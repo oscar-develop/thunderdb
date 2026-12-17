@@ -4,6 +4,7 @@ pub mod admin;
 pub mod complete;
 pub mod conn;
 pub mod docs;
+pub mod filter;
 pub mod safety;
 pub mod session;
 pub mod tree;
