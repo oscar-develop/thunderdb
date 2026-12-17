@@ -255,6 +255,27 @@ texts! {
     UPDATE_SKIP = "Saltar esta versión", "Salta aquesta versió", "Skip this version";
     UPDATE_TITLE = "Hay una versión nueva", "Hi ha una versió nova", "A new version is available";
     UPDATE_YOU_HAVE = "Tienes la versión", "Tens la versió", "You have version";
+    ABOUT = "Acerca de", "Quant a", "About";
+    ABOUT_BLURB = "Cliente nativo de Redis, PostgreSQL y MongoDB.", "Client natiu de Redis, PostgreSQL i MongoDB.", "A native client for Redis, PostgreSQL and MongoDB.";
+    ALL_RELEASES = "Todas las versiones", "Totes les versions", "All releases";
+    CHECK_NOW = "Buscar actualizaciones", "Cerca actualitzacions", "Check for updates";
+    CHECK_FAILED = "No se ha podido comprobar", "No s'ha pogut comprovar", "Could not check";
+    CHECKING = "Buscando…", "Cercant…", "Checking…";
+    DOWNLOADING = "Descargando…", "Descarregant…", "Downloading…";
+    GENERAL = "General", "General", "General";
+    LICENSE_LINE = "Código abierto con licencia MIT o Apache 2.0", "Codi obert amb llicència MIT o Apache 2.0", "Open source under the MIT or Apache 2.0 license";
+    NEW_VERSION = "Versión nueva", "Versió nova", "New version";
+    OPEN_GITHUB = "ThunderDB en GitHub", "ThunderDB a GitHub", "ThunderDB on GitHub";
+    REPORT_ISSUE = "Informar de un problema", "Informa d'un problema", "Report a problem";
+    THEME = "Tema", "Tema", "Theme";
+    UP_TO_DATE = "Tienes la última versión", "Tens la darrera versió", "You have the latest version";
+    UPDATE_FAILED = "No se ha podido actualizar", "No s'ha pogut actualitzar", "Could not update";
+    UPDATE_INSTALLING = "Instalando: ThunderDB se cerrará y volverá a abrirse", "Instal·lant: ThunderDB es tancarà i es tornarà a obrir", "Installing: ThunderDB will close and open again";
+    UPDATE_MANUAL = "Esta copia no viene del instalador: descarga la versión nueva desde la web.", "Aquesta còpia no ve de l'instal·lador: descarrega la versió nova des del web.", "This copy didn't come from the installer: download the new version from the website.";
+    UPDATE_NOW = "Actualizar ahora", "Actualitza ara", "Update now";
+    VERSION = "Versión", "Versió", "Version";
+    VERSION_HELP = "Versión instalada: clic para buscar actualizaciones", "Versió instal·lada: clic per cercar actualitzacions", "Installed version: click to check for updates";
+    WEBSITE = "Web", "Web", "Website";
 }
 
 // MongoDB

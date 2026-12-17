@@ -37,7 +37,7 @@ pub const RADIUS: u8 = 7;
 const RADIUS_MENU: u8 = 9;
 const RADIUS_WINDOW: u8 = 12;
 
-const DARK: Palette = Palette {
+pub const DARK: Palette = Palette {
     bg: Color32::from_rgb(18, 18, 20),
     panel: Color32::from_rgb(24, 24, 27),
     raised: Color32::from_rgb(35, 35, 39),
@@ -58,7 +58,7 @@ const DARK: Palette = Palette {
     dark: true,
 };
 
-const LIGHT: Palette = Palette {
+pub const LIGHT: Palette = Palette {
     bg: Color32::from_rgb(255, 255, 255),
     panel: Color32::from_rgb(246, 246, 247),
     raised: Color32::from_rgb(234, 234, 237),

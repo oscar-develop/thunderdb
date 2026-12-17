@@ -79,3 +79,11 @@ Name: "{autodesktop}\ThunderDB"; Filename: "{app}\thunderdb.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\thunderdb.exe"; Description: "{cm:LaunchProgram,ThunderDB}"; Flags: nowait postinstall skipifsilent
+; After an update started from ThunderDB itself (silent, with /RELAUNCH=1), it opens again.
+Filename: "{app}\thunderdb.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

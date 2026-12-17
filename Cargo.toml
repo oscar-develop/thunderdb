@@ -53,6 +53,7 @@ serde = { version = "1", features = ["derive"] }
 # System language for the first launch.
 sys-locale = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }

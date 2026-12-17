@@ -7,20 +7,21 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, CentralPanel, Color32, Context, Frame, Key, Layout, Margin, Modifiers, Panel,
-    Rect, RichText, Role, ScrollArea, Sense, Slider, TextureHandle, Ui, WidgetInfo, pos2, vec2,
+    Rect, RichText, Role, ScrollArea, Sense, TextureHandle, Ui, WidgetInfo, pos2, vec2,
 };
 use thunderdb_core::link::{Poll, RequestId, Waker};
 use thunderdb_core::secrets::{Secret, SecretStore};
-use thunderdb_core::settings::{Settings, ThemeChoice};
+use thunderdb_core::settings::Settings;
 use thunderdb_core::storage::{Storage, StorageCmd, StorageEvt};
 use thunderdb_core::{Lang, Module, Profile, ProfileId, UiError};
 
 use crate::i18n::{self, tr};
 use crate::modules::gallery::Scene;
 use crate::perf::Perf;
+use crate::preferences::{Preferences, Section};
 use crate::registry::{self, AppCx, ConnStatus, ConnectionView, ModuleUi, Probe};
 use crate::theme::{self, Palette, dialog, palette};
-use crate::update::{self, Release};
+use crate::update::{self, Checked, Release};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::form::{FormAction, ProfileForm};
 use crate::widgets::icons::{self, icon_button};
@@ -68,7 +69,10 @@ pub struct Shell {
     /// `None` until the disk is read.
     profiles: Option<Vec<Profile>>,
     settings: Settings,
-    settings_open: bool,
+    /// The settings window, with the version and the updates.
+    prefs: Preferences,
+    /// Changed in the settings window and not written yet.
+    settings_unsaved: bool,
     /// Connections waiting for their secrets from the keyring.
     opening: HashMap<RequestId, ProfileId>,
     form: Option<ProfileForm>,
@@ -80,7 +84,7 @@ pub struct Shell {
     pub perf: Perf,
     /// Whether new versions are checked when the settings load (not in tests or screenshots).
     pub check_updates: bool,
-    update_check: Option<tokio::sync::oneshot::Receiver<Option<Release>>>,
+    update_check: Option<tokio::sync::oneshot::Receiver<Checked>>,
     /// New version to announce.
     update: Option<Release>,
 }
@@ -120,7 +124,8 @@ impl Shell {
             active_module: 0,
             profiles: None,
             settings,
-            settings_open: false,
+            prefs: Preferences::default(),
+            settings_unsaved: false,
             opening: HashMap::new(),
             form: None,
             testing: None,
@@ -145,6 +150,11 @@ impl Shell {
         }
         if let Some(runtime) = self._runtime.take() {
             runtime.shutdown_timeout(Duration::from_secs(1));
+        }
+        if let Some((installer, all_users)) = self.prefs.installer()
+            && let Err(e) = update::run_installer(installer, all_users)
+        {
+            log::error!("could not run the installer {}: {e}", installer.display());
         }
     }
 
@@ -186,6 +196,10 @@ impl Shell {
         self.save_histories();
         self.poll_test();
         self.poll_update();
+        if self.prefs.poll() {
+            // The new version is downloaded: closing ThunderDB installs it.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
         self.close_requested(ctx);
     }
 
@@ -262,7 +276,14 @@ impl Shell {
         match check.try_recv() {
             Ok(found) => {
                 self.update_check = None;
-                self.update = found.filter(|r| r.version != self.settings.skipped_version);
+                // At startup a failed check isn't worth a word; the settings window tells it.
+                self.update = found
+                    .ok()
+                    .flatten()
+                    .filter(|r| r.version != self.settings.skipped_version);
+                if let Some(release) = &self.update {
+                    self.prefs.found(release.clone());
+                }
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Closed) => self.update_check = None,
@@ -275,6 +296,8 @@ impl Shell {
         };
         let mut close = false;
         let mut skip = false;
+        let mut install = false;
+        let can_install = self.prefs.can_install();
         let modal = dialog(ctx, "update").show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading(tr(i18n::UPDATE_TITLE));
@@ -290,7 +313,14 @@ impl Shell {
             );
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button(tr(i18n::UPDATE_DOWNLOAD)).clicked() {
+                if can_install {
+                    if ui
+                        .add(theme::primary_button(ui, tr(i18n::UPDATE_NOW)))
+                        .clicked()
+                    {
+                        install = true;
+                    }
+                } else if ui.button(tr(i18n::UPDATE_DOWNLOAD)).clicked() {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(update::DOWNLOAD_PAGE));
                     close = true;
@@ -307,7 +337,10 @@ impl Shell {
                 }
             });
         });
-        if skip && let Some(release) = self.update.take() {
+        if install && let Some(release) = self.update.take() {
+            self.prefs.show_section(Section::About);
+            self.prefs.install(&self.cx, release);
+        } else if skip && let Some(release) = self.update.take() {
             self.settings.skipped_version = release.version;
             self.send(StorageCmd::SaveSettings(self.settings.clone()));
         } else if close || modal.should_close() {
@@ -479,6 +512,7 @@ impl Shell {
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
+        self.status_bar(ui);
         self.sidebar(ui);
         CentralPanel::no_frame().show(ui, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, palette(ui).bg);
@@ -490,14 +524,14 @@ impl Shell {
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
+            self.prefs.show_section(Section::General);
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12)) {
             self.perf.visible = !self.perf.visible;
             self.perf.continuous = false;
         }
-        let modal_open = self.form.is_some()
-            || self.confirm.is_some()
-            || self.settings_open
-            || self.update.is_some();
+        let modal_open = self.form.is_some() || self.confirm.is_some() || self.update.is_some();
         if modal_open || self.tabs.is_empty() {
             return;
         }
@@ -530,11 +564,6 @@ impl Shell {
                         ui.image((logo.id(), vec2(26.0, 26.0)));
                     }
                     ui.label(RichText::new("ThunderDB").size(16.0).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, &icons::SLIDERS, tr(i18n::SETTINGS)).clicked() {
-                            self.settings_open = true;
-                        }
-                    });
                 });
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -545,6 +574,64 @@ impl Shell {
                 }
                 ui.add_space(14.0);
                 self.profile_list(ui);
+            });
+    }
+
+    /// The thin bar at the bottom: settings and GitHub on the left, the version on the right.
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        Panel::bottom("status-bar")
+            .exact_size(28.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if icon_button(ui, &icons::SLIDERS, tr(i18n::SETTINGS)).clicked() {
+                        self.prefs.show_section(Section::General);
+                    }
+                    if icon_button(ui, &icons::GITHUB, tr(i18n::OPEN_GITHUB)).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(update::REPO_URL));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let version = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(format!("v{}", update::current()))
+                                        .small()
+                                        .color(p.muted),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(tr(i18n::VERSION_HELP));
+                        if version.clicked() {
+                            self.prefs.show_section(Section::About);
+                            // Not in tests, screenshots or the gallery: no requests to the internet.
+                            if self.check_updates {
+                                self.prefs.check(&self.cx);
+                            }
+                        }
+                        if let Some(release) = self.prefs.available() {
+                            let text = format!("{} {}", tr(i18n::NEW_VERSION), release.version);
+                            let link = ui.add(
+                                egui::Label::new(RichText::new(text).small().color(p.accent))
+                                    .sense(Sense::click()),
+                            );
+                            if link
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.prefs.show_section(Section::About);
+                            }
+                        }
+                    });
+                });
             });
     }
 
@@ -676,72 +763,35 @@ impl Shell {
                 }
             }
         }
-        if self.settings_open {
-            self.settings_dialog(ctx);
-        } else if self.form.is_none() && self.confirm.is_none() {
+        self.preferences(ctx);
+        if self.form.is_none() && self.confirm.is_none() {
             self.update_dialog(ctx);
         }
     }
 
-    fn settings_dialog(&mut self, ctx: &Context) {
+    fn preferences(&mut self, ctx: &Context) {
         let before = self.settings.clone();
-        let s = &mut self.settings;
-        let mut close = false;
-        let modal = dialog(ctx, "settings").show(ctx, |ui| {
-            ui.set_width(360.0);
-            ui.heading(tr(i18n::SETTINGS));
-            ui.add_space(6.0);
-            egui::Grid::new("settings-grid")
-                .num_columns(2)
-                .spacing([20.0, 12.0])
-                .show(ui, |ui| {
-                    ui.label(tr(i18n::LANGUAGE));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut s.lang, Lang::Es, "Castellano");
-                        ui.selectable_value(&mut s.lang, Lang::Ca, "Català");
-                        ui.selectable_value(&mut s.lang, Lang::En, "English");
-                    });
-                    ui.end_row();
-                    ui.label(tr(i18n::APPEARANCE));
-                    ui.horizontal(|ui| {
-                        for (choice, name) in [
-                            (ThemeChoice::Dark, i18n::THEME_DARK),
-                            (ThemeChoice::Light, i18n::THEME_LIGHT),
-                            (ThemeChoice::System, i18n::THEME_SYSTEM),
-                        ] {
-                            ui.selectable_value(&mut s.theme, choice, tr(name));
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(tr(i18n::ZOOM));
-                    // Applied on release: changing the scale while dragging moves the
-                    // control itself under the mouse.
-                    let slider = Slider::new(&mut s.zoom_percent, 60..=200)
-                        .suffix(" %")
-                        .step_by(10.0)
-                        .update_while_editing(false);
-                    let zoom = ui.add(slider);
-                    if zoom.drag_stopped() || (zoom.changed() && !zoom.dragged()) {
-                        ui.ctx().set_zoom_factor(f32::from(s.zoom_percent) / 100.0);
-                    }
-                    ui.end_row();
-                    ui.label(tr(i18n::UPDATES));
-                    ui.checkbox(&mut s.check_updates, tr(i18n::CHECK_UPDATES));
-                    ui.end_row();
-                });
-            ui.add_space(8.0);
-            close = ui.button(tr(i18n::CLOSE)).clicked();
-        });
-        let dragging = ctx.input(|i| i.pointer.any_down());
+        let mut close_app = false;
+        self.prefs.show(
+            ctx,
+            &mut self.settings,
+            self.logo.as_ref(),
+            &self.cx,
+            &mut close_app,
+        );
+        if close_app {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
         if self.settings != before {
             i18n::set_lang(self.settings.lang);
             if self.settings.theme != before.theme {
-                theme::apply(ctx, self.settings.theme, before.zoom_percent);
+                theme::apply(ctx, self.settings.theme, self.settings.zoom_percent);
             }
+            self.settings_unsaved = true;
         }
-        if close || (modal.should_close() && !dragging) {
-            self.settings_open = false;
-            theme::apply(ctx, self.settings.theme, self.settings.zoom_percent);
+        // Saved once the mouse is let go: the zoom slider changes on every step of a drag.
+        if self.settings_unsaved && !ctx.input(|i| i.pointer.any_down()) {
+            self.settings_unsaved = false;
             self.send(StorageCmd::SaveSettings(self.settings.clone()));
         }
     }
@@ -955,6 +1005,40 @@ mod tests {
             .send(StorageCmd::DeleteProfile(id));
         settle(&mut h, |s| s.tabs.is_empty());
         assert_eq!(keyring.get(id, "password").unwrap(), None);
+    }
+
+    /// The status bar opens the settings window; a theme chosen on its card is saved, and the
+    /// version in the bar opens "About".
+    #[test]
+    fn settings_window_from_the_status_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = Arc::new(MemoryStore::default());
+        let mut h = harness(dir.path(), &keyring);
+
+        h.get_by_label(tr(i18n::SETTINGS)).click();
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::APPEARANCE)).click();
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::THEME_LIGHT)).click();
+        h.run_steps(3);
+        let file = dir.path().join("settings.json");
+        let limit = Instant::now() + Duration::from_secs(20);
+        while !std::fs::read_to_string(&file).is_ok_and(|s| s.contains("\"light\"")) {
+            assert!(Instant::now() < limit, "the theme wasn't saved");
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Escape closes the window.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(!h.state().as_ref().unwrap().prefs.open);
+
+        h.get_by_label(&format!("v{}", update::current())).click();
+        h.run_steps(3);
+        assert!(h.state().as_ref().unwrap().prefs.open);
+        h.get_by_label(&format!("{} {}", tr(i18n::VERSION), update::current()));
+        h.get_by_label(tr(i18n::CHECK_NOW));
     }
 
     /// Create, edit, rename and delete a key with the mouse and the keyboard.

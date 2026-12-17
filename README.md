@@ -192,8 +192,11 @@ the file's SHA-256 with the one in the release notes:
 Get-FileHash .\ThunderDB-Setup-x64.exe
 ```
 
-**Updates.** ThunderDB checks GitHub for a new release when it starts and offers to download it. It never downloads or
-installs anything by itself, and you can turn the check off in Settings.
+**Updates.** ThunderDB checks GitHub for a new release when it starts, and again whenever you click the version in the
+status bar or *Check for updates* in Settings › About. Installed with the installer, **Update now** downloads the new
+installer, checks it against the release's SHA-256, then closes ThunderDB, updates it and opens it again; the MSI and the
+portable ZIP open the download page instead. Nothing is downloaded until you ask, and you can turn the startup check off
+in Settings.
 
 **macOS and Linux.** ThunderDB builds and passes its tests on both in CI, but they are not tested by hand yet and there are
 no downloads for them. You can [build it from source](#build-from-source).
@@ -245,7 +248,8 @@ Settings, connection profiles, per-connection history and pinned columns are JSO
 its `data` folder instead. Passwords and connection strings are only ever in the system keyring.
 
 ThunderDB sends nothing anywhere except your own database connections and, if the update check is on, one request to
-`api.github.com` at startup to read the latest release's version number.
+GitHub at startup to read the latest release's version number (the releases page, or `api.github.com` if that fails).
+Downloads from GitHub happen only when you choose **Update now**.
 
 </details>
 
