@@ -983,6 +983,48 @@ mod tests {
 
     #[test]
     #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
+    fn text_search_from_the_data() {
+        let (runtime, mut h) = connect();
+        filter_table(&mut h, "ui_busqueda");
+        let searched = |h: &mut H, what: &str, rows: usize| {
+            until(h, what, |v| {
+                idle(v) && data(v).rows_len() == rows && data(v).count() == Some(rows as u64)
+            });
+        };
+
+        // Without regard to case, and a quote is just a quote.
+        let search = h.get_by_label(tr(i18n::SEARCH_TEXT_HINT));
+        search.focus();
+        search.type_text("o'n");
+        searched(&mut h, "o'n", 1);
+        assert_eq!(data(h.state()).cell(0, 0).as_deref(), Some("O'Neil"));
+
+        // `_` is not a wildcard.
+        h.get_by_label(tr(i18n::CLEAR_SEARCH)).click();
+        h.run_steps(2);
+        let search = h.get_by_label(tr(i18n::SEARCH_TEXT_HINT));
+        search.focus();
+        search.type_text("_");
+        searched(&mut h, "_", 1);
+        assert_eq!(data(h.state()).cell(0, 0).as_deref(), Some("a_b"));
+
+        // Together with the visual filter, both must hold.
+        assert_eq!(
+            filter(&mut h, false, vec![condition("edad", Op::Greater, "20")]),
+            1
+        );
+        assert_eq!(
+            filter(&mut h, false, vec![condition("edad", Op::Greater, "30")]),
+            0
+        );
+        h.get_by_label(tr(i18n::CLEAR_SEARCH)).click();
+        h.run_steps(2);
+        searched(&mut h, "sin búsqueda", 3);
+        drop(runtime);
+    }
+
+    #[test]
+    #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
     fn filter_and_sort_from_the_data() {
         let (runtime, mut h) = connect();
         filter_table(&mut h, "ui_celdas");

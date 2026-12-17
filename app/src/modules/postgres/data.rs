@@ -32,6 +32,8 @@ use crate::widgets::table::{
 };
 
 const PAGE_SIZES: [usize; 4] = [100, 500, 1_000, 5_000];
+/// How long typing must stop before the search runs.
+const SEARCH_DELAY: Duration = Duration::from_millis(300);
 /// Width of `WHERE` / `AND` / `OR` in front of each condition, so the rows line up.
 const CONDITION_PREFIX: f32 = 44.0;
 
@@ -113,6 +115,10 @@ pub struct DataTab {
     leave_sql: Option<Confirm>,
     /// Read the page again as soon as the query being cancelled finishes.
     queued: bool,
+    /// Quick search as it's typed, the one in the page, and when the typed one is due.
+    search: String,
+    searched: String,
+    search_due: Option<Instant>,
     /// Count the rows that match the filter once the page has arrived.
     want_count: bool,
     columns: Vec<ColumnInfo>,
@@ -285,6 +291,9 @@ impl DataTab {
             leave_sql: None,
             queued: false,
             want_count: false,
+            search: String::new(),
+            searched: String::new(),
+            search_due: None,
             columns: Vec::new(),
             rows: Vec::new(),
             big: HashMap::new(),
@@ -534,8 +543,8 @@ impl DataTab {
             && !matches!(self.running, Some((_, Work::Apply | Work::Export, _)))
     }
 
-    /// The page's `WHERE`, from the filter. It goes back to the first page and forgets the count.
-    fn compose(&mut self) {
+    /// Takes the filter as it is now (visual or SQL) as the applied one.
+    fn take_filter(&mut self) {
         let Meta::Ready(meta) = &self.meta else {
             return;
         };
@@ -543,13 +552,42 @@ impl DataTab {
             Some(sql) => sql.text.trim().to_owned(),
             None => self.draft.sql(meta),
         };
-        self.query.filter = filter::all_of(&[&self.applied]);
+        self.compose();
+    }
+
+    /// The page's `WHERE`: the applied filter and the search, both. It goes back to the first
+    /// page and forgets the count.
+    fn compose(&mut self) {
+        let Meta::Ready(meta) = &self.meta else {
+            return;
+        };
+        let search = filter::search_sql(meta, &self.searched);
+        self.query.filter = filter::all_of(&[&self.applied, &search]);
         self.query.page = 0;
         self.count = None;
     }
 
+    /// The search, once its delay has passed: the query still running is cancelled.
+    fn search_if_due(&mut self, ui: &Ui, link: &Link) {
+        let Some(due) = self.search_due else {
+            return;
+        };
+        let now = Instant::now();
+        if now < due {
+            ui.ctx().request_repaint_after(due - now);
+            return;
+        }
+        self.search_due = None;
+        let text = self.search.trim();
+        if text != self.searched {
+            self.searched = text.to_owned();
+            self.compose();
+            self.request_page(link);
+        }
+    }
+
     fn apply_filter(&mut self, link: &Link) {
-        self.compose();
+        self.take_filter();
         let empty = self.sql.is_none() && self.draft.conditions.is_empty();
         let saved = SavedFilter {
             filter: self.draft.clone(),
@@ -575,9 +613,12 @@ impl DataTab {
         let ready = matches!(self.conn, Conn::Ready) && matches!(self.meta, Meta::Ready(_));
         if ready && !self.loaded_once && self.running.is_none() {
             if std::mem::take(&mut self.restore) {
-                self.compose();
+                self.take_filter();
             }
             self.load_page(link);
+        }
+        if ready {
+            self.search_if_due(ui, link);
         }
         if self.want_count
             && self.running.is_none()
@@ -654,6 +695,7 @@ impl DataTab {
             ui.label(RichText::new(&self.title).strong());
             ui.weak(&self.database);
             ui.separator();
+            self.search_box(ui);
             if ui
                 .add_enabled(can_query, Button::new(tr(i18n::REFRESH)))
                 .clicked()
@@ -757,6 +799,40 @@ impl DataTab {
                 }
             }
         });
+    }
+
+    /// Quick search in the text columns. It runs a moment after typing stops, or with Enter.
+    fn search_box(&mut self, ui: &mut Ui) {
+        let searchable = match &self.meta {
+            Meta::Ready(meta) => !filter::search_columns(meta).is_empty(),
+            _ => false,
+        };
+        let field = ui.add_enabled(
+            searchable,
+            TextEdit::singleline(&mut self.search)
+                .hint_text(tr(i18n::SEARCH_TEXT_HINT))
+                .desired_width(230.0),
+        );
+        field.widget_info(|| {
+            WidgetInfo::labeled(Role::TextInput, searchable, tr(i18n::SEARCH_TEXT_HINT))
+        });
+        let field = if searchable {
+            field.on_hover_text(tr(i18n::SEARCH_TEXT_HELP))
+        } else {
+            field.on_disabled_hover_text(tr(i18n::NO_TEXT_COLUMNS))
+        };
+        if field.changed() {
+            self.search_due = Some(Instant::now() + SEARCH_DELAY);
+        }
+        if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            self.search_due = Some(Instant::now());
+        }
+        if !self.search.is_empty()
+            && icons::icon_button(ui, &icons::CLOSE, tr(i18n::CLEAR_SEARCH)).clicked()
+        {
+            self.search.clear();
+            self.search_due = Some(Instant::now());
+        }
     }
 
     /// The filter: rows of conditions, or a `WHERE` written by hand.
@@ -1633,5 +1709,154 @@ impl TableSource for DataRows<'_> {
             items.push(MenuItem::new(menu::SHOW_ALL, tr(i18n::SHOW_ALL_COLUMNS)));
         }
         items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::sync::Arc;
+    use thunderdb_core::link::{WorkerLink, link};
+    use thunderdb_postgres::edit::MetaColumn;
+    use thunderdb_postgres::session::PgEvt;
+
+    type State = (DataTab, Link, AppCx);
+
+    fn meta() -> TableMeta {
+        let column = |name: &str, type_name: &str| MetaColumn {
+            name: name.into(),
+            type_name: type_name.into(),
+            nullable: true,
+            ..MetaColumn::default()
+        };
+        TableMeta {
+            schema: "public".into(),
+            name: "t".into(),
+            columns: vec![column("id", "integer"), column("nombre", "text")],
+            primary_key: vec![0],
+            editable: true,
+            estimate: 10,
+        }
+    }
+
+    /// What the tab has asked of the session so far: the SQL of each run, and `cancel`.
+    fn sent(worker: &mut WorkerLink<PgCmd, PgEvt>) -> Vec<(u64, String)> {
+        std::iter::from_fn(|| worker.try_recv())
+            .filter_map(|r| match r.cmd {
+                PgCmd::Run {
+                    run, statements, ..
+                } => Some((run, statements[0].sql.clone())),
+                PgCmd::Cancel(_) => Some((u64::MAX, "cancel".to_owned())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn finish(h: &mut Harness<'_, State>, run: u64) {
+        h.state_mut().0.event(TabEvent::Finished {
+            run,
+            elapsed: Duration::ZERO,
+        });
+        h.run_steps(2);
+    }
+
+    /// Finishes a filtered page, and the count of its rows that follows it.
+    fn finish_counting(
+        h: &mut Harness<'_, State>,
+        worker: &mut WorkerLink<PgCmd, PgEvt>,
+        run: u64,
+    ) {
+        finish(h, run);
+        let count = sent(worker);
+        assert_eq!(count.len(), 1, "{count:?}");
+        assert!(count[0].1.starts_with("SELECT count(*)"), "{count:?}");
+        finish(h, count[0].0);
+    }
+
+    /// Steps until the tab sends something, for at most 20 s.
+    fn wait_for(
+        h: &mut Harness<'_, State>,
+        worker: &mut WorkerLink<PgCmd, PgEvt>,
+    ) -> Vec<(u64, String)> {
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
+            h.step();
+            let sent = sent(worker);
+            if !sent.is_empty() {
+                return sent;
+            }
+            assert!(Instant::now() < limit, "nothing was sent");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_search_waits_for_typing_to_stop_and_cancels_the_page_running() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let cx = AppCx {
+            runtime: runtime.handle().clone(),
+            waker: Arc::new(|| {}),
+        };
+        let (ui_link, mut worker) = link(64, Arc::new(|| {}));
+        let mut tab = DataTab::new(
+            1,
+            "db".into(),
+            "public.t".into(),
+            false,
+            10_000,
+            &SavedLayout::default(),
+        );
+        tab.event(TabEvent::Connected("db".into()));
+        tab.meta(Ok(meta()));
+        let mut h = Harness::builder()
+            .with_size(eframe::egui::vec2(1000.0, 500.0))
+            .build_ui_state(
+                |ui, (tab, link, cx): &mut State| {
+                    tab.ui(ui, link, cx);
+                },
+                (tab, ui_link, cx),
+            );
+        h.run_steps(2);
+        let first = sent(&mut worker);
+        assert_eq!(first.len(), 1);
+        assert!(!first[0].1.contains("WHERE"), "{first:?}");
+
+        // Typed while the first page is still running: nothing until typing stops,
+        // then the page running is cancelled, and the search only goes once it has finished.
+        let search = h.get_by_label(tr(i18n::SEARCH_TEXT_HINT));
+        search.focus();
+        search.type_text("an");
+        h.run_steps(2);
+        assert!(sent(&mut worker).is_empty());
+        assert_eq!(wait_for(&mut h, &mut worker), [(u64::MAX, "cancel".into())]);
+        finish(&mut h, first[0].0);
+        let searched = sent(&mut worker);
+        assert_eq!(searched.len(), 1);
+        assert!(
+            searched[0].1.contains("WHERE nombre ILIKE '%an%'"),
+            "{searched:?}"
+        );
+        finish_counting(&mut h, &mut worker, searched[0].0);
+
+        // Several keys in a row make a single search, with all of them.
+        h.get_by_label(tr(i18n::SEARCH_TEXT_HINT)).type_text("_");
+        h.step();
+        h.get_by_label(tr(i18n::SEARCH_TEXT_HINT)).type_text("x");
+        h.step();
+        let last = wait_for(&mut h, &mut worker);
+        assert_eq!(last.len(), 1, "{last:?}");
+        assert!(last[0].1.contains(r"nombre ILIKE E'%an\\_x%'"), "{last:?}");
+        finish_counting(&mut h, &mut worker, last[0].0);
+        h.run_steps(30);
+        assert!(sent(&mut worker).is_empty());
+
+        // Clearing it shows every row again.
+        h.get_by_label(tr(i18n::CLEAR_SEARCH)).click();
+        let cleared = wait_for(&mut h, &mut worker);
+        assert!(!cleared[0].1.contains("WHERE"), "{cleared:?}");
     }
 }

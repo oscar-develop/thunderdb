@@ -420,6 +420,10 @@ texts! {
     MATCHING = "filas cumplen el filtro", "files compleixen el filtre", "rows match the filter";
     MATCHING_ONE = "fila cumple el filtro", "fila compleix el filtre", "row matches the filter";
     COUNTING = "Contando…", "Comptant…", "Counting…";
+    SEARCH_TEXT_HINT = "Buscar en las columnas de texto", "Cerca a les columnes de text", "Search the text columns";
+    SEARCH_TEXT_HELP = "Filas con el texto en alguna columna de texto, sin distinguir mayúsculas. Se suma al filtro.", "Files amb el text en alguna columna de text, sense distingir majúscules. S'afegeix al filtre.", "Rows with the text in any text column, ignoring case. It adds to the filter.";
+    NO_TEXT_COLUMNS = "La tabla no tiene columnas de texto", "La taula no té columnes de text", "The table has no text columns";
+    CLEAR_SEARCH = "Borrar la búsqueda", "Esborra la cerca", "Clear the search";
     FILTER_BY_VALUE = "Filtrar por este valor", "Filtra per aquest valor", "Filter by this value";
     EXCLUDE_VALUE = "Excluir este valor", "Exclou aquest valor", "Exclude this value";
     MENU_IS_NULL = "Es nulo", "És nul", "Is null";

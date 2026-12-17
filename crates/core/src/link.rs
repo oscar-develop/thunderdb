@@ -112,6 +112,11 @@ impl<C, E> WorkerLink<C, E> {
         self.commands.blocking_recv()
     }
 
+    /// The next command if one has already arrived, without waiting.
+    pub fn try_recv(&mut self) -> Option<Request<C>> {
+        self.commands.try_recv().ok()
+    }
+
     pub fn emitter(&self) -> Emitter<E> {
         self.emitter.clone()
     }
