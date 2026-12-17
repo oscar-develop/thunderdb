@@ -375,10 +375,15 @@ impl PostgresView {
         match action {
             Some(ExplorerAction::Insert(text)) => {
                 // In the active query tab, or in the last one used.
-                let target = match self.tabs.get(self.active) {
+                let mut target = match self.tabs.get(self.active) {
                     Some(Pane::Query(_)) => Some(self.active),
                     _ => self.tabs.iter().rposition(|t| matches!(t, Pane::Query(_))),
                 };
+                // Without any query tab, a new one on the profile's database.
+                if target.is_none() {
+                    self.open_query(self.home.clone());
+                    target = Some(self.tabs.len() - 1);
+                }
                 if let Some(index) = target
                     && let Some(Pane::Query(tab)) = self.tabs.get_mut(index)
                 {
@@ -450,6 +455,7 @@ impl PostgresView {
         if self.tabs.get(self.active).is_none() {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.35);
+                ui.label(tr(i18n::OPEN_DATA_HINT));
                 ui.weak(tr(i18n::NO_QUERY_TABS));
                 ui.add_space(8.0);
                 if ui.add(primary_button(ui, tr(i18n::NEW_QUERY))).clicked() {

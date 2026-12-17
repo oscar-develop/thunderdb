@@ -368,7 +368,7 @@ impl KeysView {
             }
             Some(TreeEvent::Copy(row)) => copy(ui, snapshot, row),
             Some(TreeEvent::Open(row)) => open = Some(row),
-            None => {}
+            Some(TreeEvent::Action(_)) | None => {}
         }
         let selected = self.list.selected;
         let mut delete = None;

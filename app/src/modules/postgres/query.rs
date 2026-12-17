@@ -1021,6 +1021,11 @@ impl QueryTab {
                 if self.running.is_some() {
                     ui.add(Spinner::new());
                 } else {
+                    // A tab without anything yet: the quickest way to see data.
+                    if self.editor.text.trim().is_empty() {
+                        ui.label(tr(i18n::OPEN_DATA_HINT));
+                        ui.add_space(4.0);
+                    }
                     ui.weak(tr(i18n::RUN_HINT));
                 }
             });

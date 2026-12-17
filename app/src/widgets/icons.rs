@@ -106,6 +106,22 @@ pub const SLIDERS: Icon = Icon {
     ],
 };
 
+/// A grid: a table's rows.
+pub const TABLE: Icon = Icon {
+    strokes: &[
+        &[
+            (4.5, 5.5),
+            (19.5, 5.5),
+            (19.5, 18.5),
+            (4.5, 18.5),
+            (4.5, 5.5),
+        ],
+        &[(4.5, 10.0), (19.5, 10.0)],
+        &[(4.5, 14.25), (19.5, 14.25)],
+        &[(10.0, 10.0), (10.0, 18.5)],
+    ],
+};
+
 pub fn paint(painter: &Painter, rect: Rect, icon: &Icon, color: Color32) {
     let scale = rect.width() / 24.0;
     let stroke = Stroke::new((1.7 * scale).max(1.2), color);

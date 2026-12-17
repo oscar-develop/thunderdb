@@ -25,6 +25,8 @@ pub struct Explorer {
     /// The profile's database expands by itself the first time.
     opened_home: bool,
     error: Option<UiError>,
+    /// Row of the last right click, for its menu.
+    menu_row: Option<usize>,
 }
 
 /// What the explorer asks of the rest of the view.
@@ -72,12 +74,14 @@ impl Explorer {
             home,
             opened_home: false,
             error: None,
+            menu_row: None,
         }
     }
 
     /// Starts again, for example when reconnecting.
     pub fn reset(&mut self, link: &Link) {
         self.list = ListState::default();
+        self.menu_row = None;
         self.error = None;
         self.opened_home = false;
         let request = self.tree.reset();
@@ -219,10 +223,17 @@ impl Explorer {
             p: palette(ui),
         };
         let out = tree_view(ui, id, &mut self.list, &source);
+        if out.response.secondary_clicked() {
+            self.menu_row = out.secondary;
+        }
+        if let Some(chosen) = self.context_menu(&out.response) {
+            action = Some(chosen);
+        }
         if action.is_some() {
             return action;
         }
         match out.event? {
+            TreeEvent::Action(row) => data_action(self.tree.row(row)?.item),
             TreeEvent::Toggle(row) => {
                 if let Some(request) = self.tree.toggle(row) {
                     send(link, request);
@@ -244,6 +255,49 @@ impl Explorer {
             }
         }
     }
+
+    /// Right click on an object: its data, its DDL, or its name.
+    fn context_menu(&mut self, response: &eframe::egui::Response) -> Option<ExplorerAction> {
+        let item = self
+            .menu_row
+            .and_then(|row| self.tree.row(row))
+            .map(|r| r.item)
+            .filter(|i| i.kind != ObjectKind::Group)?;
+        let mut action = None;
+        response.context_menu(|ui| {
+            let data = data_action(item);
+            if ui
+                .add_enabled(
+                    data.is_some(),
+                    eframe::egui::Button::new(tr(i18n::OPEN_DATA)),
+                )
+                .clicked()
+            {
+                action = data;
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    item.ddl.is_some(),
+                    eframe::egui::Button::new(tr(i18n::VIEW_DDL)),
+                )
+                .clicked()
+            {
+                action = item.ddl.clone().map(ExplorerAction::Ddl);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(tr(i18n::INSERT_IN_QUERY)).clicked() {
+                action = Some(ExplorerAction::Insert(item.qualified.clone()));
+                ui.close();
+            }
+            if ui.button(tr(i18n::COPY_KEY)).clicked() {
+                ui.ctx().copy_text(item.qualified.clone());
+                ui.close();
+            }
+        });
+        action
+    }
 }
 
 fn send(link: &Link, request: Request) {
@@ -261,6 +315,15 @@ struct Rows<'a> {
 impl TreeSource for Rows<'_> {
     fn len(&self) -> usize {
         self.tree.len()
+    }
+
+    /// Tables and views open their data with a double click or Enter; the arrow expands them.
+    fn opens(&self, index: usize) -> bool {
+        self.tree.row(index).is_some_and(|r| has_rows(r.item.kind))
+    }
+
+    fn action(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.opens(index).then(|| tr(i18n::OPEN_DATA).into())
     }
 
     fn row(&self, index: usize) -> Option<TreeRow<'_>> {
@@ -342,4 +405,165 @@ fn tag(kind: ObjectKind, p: &Palette) -> Option<(Text, Color32)> {
         ObjectKind::Constraint => (i18n::TAG_CONSTRAINT, p.muted),
         ObjectKind::Trigger => (i18n::TAG_TRIGGER, p.muted),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::sync::Arc;
+    use thunderdb_core::link::link;
+    use thunderdb_postgres::catalog::Item;
+
+    type State = (Explorer, Link, Vec<String>);
+
+    fn item(kind: ObjectKind, name: &str, oid: u32) -> Item {
+        Item {
+            kind,
+            name: name.into(),
+            detail: String::new(),
+            // Like in the catalog: only what expands has a node to load.
+            node: kind.expands().then(|| NodeRef::Relation {
+                database: "db".into(),
+                oid,
+                kind,
+            }),
+            group: None,
+            children: Vec::new(),
+            rows: None,
+            bytes: None,
+            qualified: format!("public.{name}"),
+            system: false,
+            ddl: Some(DdlRef {
+                database: "db".into(),
+                oid,
+                kind,
+            }),
+        }
+    }
+
+    fn describe(action: ExplorerAction) -> String {
+        match action {
+            ExplorerAction::Insert(text) => format!("insert {text}"),
+            ExplorerAction::Data { title, oid, .. } => format!("data {title} {oid}"),
+            ExplorerAction::Ddl(object) => format!("ddl {}", object.oid),
+        }
+    }
+
+    fn press(h: &mut Harness<'_, State>, at: Pos2, button: PointerButton, times: usize) {
+        // Far enough from the previous click not to make it a double or triple click.
+        h.run_steps(30);
+        h.hover_at(at);
+        h.run_steps(1);
+        for _ in 0..times {
+            for pressed in [true, false] {
+                h.event(Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+                h.step();
+            }
+        }
+        // Away from the row, so its button doesn't show beside the menu.
+        if button == PointerButton::Secondary {
+            h.hover_at(Pos2::new(10.0, 390.0));
+        }
+        h.run_steps(2);
+    }
+
+    fn last(h: &mut Harness<'_, State>) -> Option<String> {
+        h.state_mut().2.pop()
+    }
+
+    /// A table opens its data with a double click, Enter, its button or its menu; the arrow expands it.
+    #[test]
+    fn tables_open_their_data_and_the_arrow_expands_them() {
+        let (ui_link, _worker) = link(64, Arc::new(|| {}));
+        let mut explorer = Explorer::new("nada".into());
+        let request = explorer.tree.reset();
+        explorer.loaded(
+            &ui_link,
+            request.ticket.get(),
+            Ok(Loaded {
+                children: vec![
+                    item(ObjectKind::Table, "clientes", 7),
+                    item(ObjectKind::Function, "calcular", 8),
+                ],
+                rows: None,
+                bytes: None,
+            }),
+        );
+        let mut h = Harness::builder()
+            .with_size(vec2(420.0, 400.0))
+            // Two clicks 0.25 s apart (the default step) are not a double click.
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, (explorer, link, actions): &mut State| {
+                    if let Some(action) = explorer.ui(ui, link) {
+                        actions.push(describe(action));
+                    }
+                },
+                (explorer, ui_link, Vec::new()),
+            );
+        h.run_steps(2);
+
+        // The table's row is the one that shows the button under the mouse; the function has none.
+        let mut y = 0.0;
+        while h.query_by_label(tr(i18n::OPEN_DATA)).is_none() {
+            y += 2.0;
+            assert!(y < 200.0, "the row's button never appeared");
+            h.hover_at(Pos2::new(200.0, y));
+            h.run_steps(2);
+        }
+        let row = Pos2::new(200.0, y + 4.0);
+        h.hover_at(Pos2::new(200.0, y + 28.0));
+        h.run_steps(2);
+        assert!(h.query_by_label(tr(i18n::OPEN_DATA)).is_none());
+
+        press(&mut h, row, PointerButton::Primary, 2);
+        assert_eq!(last(&mut h).as_deref(), Some("data public.clientes 7"));
+        assert_eq!(h.state().0.tree.row(0).and_then(|r| r.open), Some(false));
+
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(last(&mut h).as_deref(), Some("data public.clientes 7"));
+
+        press(&mut h, Pos2::new(12.0, row.y), PointerButton::Primary, 1);
+        assert_eq!(h.state().0.tree.row(0).and_then(|r| r.open), Some(true));
+        assert!(h.state().2.is_empty());
+
+        h.hover_at(row);
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::OPEN_DATA)).click();
+        h.run_steps(2);
+        assert_eq!(last(&mut h).as_deref(), Some("data public.clientes 7"));
+
+        // A function has no data: double click writes its name.
+        let function = Pos2::new(200.0, row.y + 24.0);
+        press(&mut h, function, PointerButton::Primary, 2);
+        assert_eq!(last(&mut h).as_deref(), Some("insert public.calcular"));
+
+        // The menu of the right click.
+        press(&mut h, row, PointerButton::Secondary, 1);
+        h.get_by_label(tr(i18n::VIEW_DDL)).click();
+        h.run_steps(2);
+        assert_eq!(last(&mut h).as_deref(), Some("ddl 7"));
+        press(&mut h, row, PointerButton::Secondary, 1);
+        h.get_by_label(tr(i18n::INSERT_IN_QUERY)).click();
+        h.run_steps(2);
+        assert_eq!(last(&mut h).as_deref(), Some("insert public.clientes"));
+        press(&mut h, row, PointerButton::Secondary, 1);
+        h.get_by_label(tr(i18n::OPEN_DATA)).click();
+        h.run_steps(2);
+        assert_eq!(last(&mut h).as_deref(), Some("data public.clientes 7"));
+        // In a function's menu, "View data" does nothing.
+        press(&mut h, function, PointerButton::Secondary, 1);
+        h.get_by_label(tr(i18n::OPEN_DATA)).click();
+        h.run_steps(2);
+        assert!(h.state().2.is_empty());
+    }
 }

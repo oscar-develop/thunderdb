@@ -397,6 +397,10 @@ texts! {
     PENDING_CHANGES = "cambios pendientes", "canvis pendents", "pending changes";
     PREVIOUS_PAGE = "Página anterior", "Pàgina anterior", "Previous page";
     VIEW_DATA = "Datos", "Dades", "Data";
+    OPEN_DATA = "Ver datos", "Veure les dades", "View data";
+    OPEN_DATA_HINT = "Haz doble clic en una tabla para ver sus datos", "Fes doble clic en una taula per veure'n les dades", "Double-click a table to view its data";
+    VIEW_DDL = "Ver DDL", "Veure el DDL", "View DDL";
+    INSERT_IN_QUERY = "Insertar el nombre en la consulta", "Insereix el nom a la consulta", "Insert the name into the query";
     VIEW_DATA_HELP = "Abre los datos de la tabla (también con doble clic)", "Obre les dades de la taula (també amb doble clic)", "Opens the table's data (also with a double-click)";
     AUTOCOMMIT_HELP = "Activado, cada sentencia se confirma sola. Desactivado, se abre una transacción que hay que confirmar o deshacer.", "Activat, cada sentència es confirma sola. Desactivat, s'obre una transacció que cal confirmar o desfer.", "On, each statement commits by itself. Off, a transaction opens that you must commit or roll back.";
     COMMIT = "Confirmar", "Confirma", "Commit";

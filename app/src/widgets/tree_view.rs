@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use eframe::egui::{Color32, Id, Key, Modifiers, Rect, Ui, pos2, vec2};
+use eframe::egui::{Color32, Id, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 use super::icons;
 use super::list::{ListSpec, ListState, paint_line};
@@ -12,6 +12,8 @@ use crate::theme::{self, palette};
 const ROW: f32 = 24.0;
 const INDENT: f32 = 16.0;
 const TAG: f32 = 52.0;
+/// Side of the row's button.
+const ACTION: f32 = 20.0;
 
 pub struct TreeRow<'a> {
     pub label: Cow<'a, str>,
@@ -40,6 +42,11 @@ pub trait TreeSource {
     fn opens(&self, _index: usize) -> bool {
         false
     }
+
+    /// Small button shown at the right of the row under the mouse: its accessible name and tooltip.
+    fn action(&self, _index: usize) -> Option<Cow<'_, str>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +55,8 @@ pub enum TreeEvent {
     Toggle(usize),
     Open(usize),
     Copy(usize),
+    /// Click on the row's button (`TreeSource::action`).
+    Action(usize),
 }
 
 pub struct TreeOutput {
@@ -55,6 +64,8 @@ pub struct TreeOutput {
     /// Rows drawn in this frame.
     pub rows: Range<usize>,
     pub response: eframe::egui::Response,
+    /// Row that received a right click in this frame (it is also selected).
+    pub secondary: Option<usize>,
 }
 
 pub fn tree_view(
@@ -65,6 +76,7 @@ pub fn tree_view(
 ) -> TreeOutput {
     let p = palette(ui);
     let spec = ListSpec::fill(ui, ROW, source.len());
+    let pointer = ui.input(|i| i.pointer.hover_pos());
     let out = state.show(ui, id, &spec, |painter, view, row| {
         let Some(item) = source.row(row) else {
             return;
@@ -87,9 +99,12 @@ pub fn tree_view(
             left += TAG;
         }
         // What's on the right goes first: a very long name gets clipped, but doesn't cover it.
+        // The row's button, when the mouse is over it, takes the right end.
+        let button = pointer.is_some_and(|at| rect.contains(at)) && source.action(row).is_some();
+        let right = if button { ACTION + 4.0 } else { 0.0 };
         let mut text = Rect::from_min_max(
             pos2(left, rect.top()),
-            pos2(rect.right() - 8.0, rect.bottom()),
+            pos2(rect.right() - 8.0 - right, rect.bottom()),
         );
         let used = paint_line(painter, text, &item.detail, theme::small(), p.muted, true);
         if used > 0.0 {
@@ -98,11 +113,44 @@ pub fn tree_view(
         paint_line(painter, text, &item.label, theme::body(), p.ink, false);
     });
 
-    let event = event(ui, state, source, &out);
+    let mut event = event(ui, state, source, &out);
+    // Drawn after the rows so it is on top of the list and takes its clicks.
+    if let Some(at) = pointer
+        && out.viewport.rect.contains(at)
+        && let Some(row) = out.viewport.row_at(at.y)
+        && let Some(label) = source.action(row)
+    {
+        let line = out.viewport.row_rect(row);
+        let rect = Rect::from_center_size(
+            pos2(line.right() - 4.0 - ACTION / 2.0, line.center().y),
+            vec2(ACTION, ACTION),
+        );
+        let button = ui
+            .interact(rect, id.with("action"), Sense::click())
+            .on_hover_text(label.as_ref());
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_ref()));
+        let painter = ui.painter_at(out.viewport.rect);
+        let color = if button.hovered() {
+            painter.rect_filled(rect, 4.0, p.hover);
+            p.ink
+        } else {
+            p.muted
+        };
+        icons::paint(&painter, rect.shrink(3.0), &icons::TABLE, color);
+        if button.clicked() {
+            state.selected = Some(row);
+            event = Some(TreeEvent::Action(row));
+        }
+    }
+    let secondary = out
+        .clicked
+        .filter(|_| out.response.secondary_clicked())
+        .map(|(row, _)| row);
     TreeOutput {
         event,
         rows: out.viewport.rows,
         response: out.response,
+        secondary,
     }
 }
 

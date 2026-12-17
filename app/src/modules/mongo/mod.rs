@@ -451,7 +451,7 @@ impl MongoView {
                     ui.ctx().copy_text(text);
                 }
             }
-            None => {}
+            Some(TreeEvent::Action(_)) | None => {}
         }
         action
     }
