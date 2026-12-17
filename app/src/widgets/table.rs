@@ -59,6 +59,64 @@ pub trait TableSource {
     fn copy_text(&self, row: usize, column: usize) -> String {
         self.cell(row, column).text.into_owned()
     }
+
+    /// Entries of a cell's right-click menu. Without any, there's no menu.
+    fn cell_menu(&self, _row: usize, _column: usize) -> Vec<MenuItem> {
+        Vec::new()
+    }
+
+    /// Entries added to a header's right-click menu, after pinning.
+    fn header_menu(&self, _column: usize) -> Vec<MenuItem> {
+        Vec::new()
+    }
+}
+
+/// An entry of a menu given by the source. The table returns its `id` when it's chosen.
+pub struct MenuItem {
+    pub id: usize,
+    pub label: String,
+    pub enabled: bool,
+    /// A line above it, to separate groups.
+    pub separator: bool,
+}
+
+impl MenuItem {
+    pub fn new(id: usize, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            enabled: true,
+            separator: false,
+        }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn separated(mut self) -> Self {
+        self.separator = true;
+        self
+    }
+}
+
+/// Draws the entries; the chosen one closes the menu.
+fn menu_items(ui: &mut Ui, items: &[MenuItem]) -> Option<usize> {
+    let mut chosen = None;
+    for item in items {
+        if item.separator {
+            ui.separator();
+        }
+        if ui
+            .add_enabled(item.enabled, eframe::egui::Button::new(&item.label))
+            .clicked()
+        {
+            chosen = Some(item.id);
+            ui.close();
+        }
+    }
+    chosen
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +131,14 @@ pub enum TableEvent {
     Open { row: usize, column: usize },
     /// Click on a header.
     Sort(usize),
+    /// An entry of a cell's menu (`TableSource::cell_menu`).
+    CellMenu {
+        row: usize,
+        column: usize,
+        item: usize,
+    },
+    /// An entry of a header's menu (`TableSource::header_menu`).
+    HeaderMenu { column: usize, item: usize },
 }
 
 #[derive(Default)]
@@ -81,6 +147,10 @@ pub struct TableState {
     pub column: usize,
     /// Columns pinned to the left: they don't move with horizontal scrolling.
     pub pinned: BTreeSet<usize>,
+    /// Columns not shown.
+    pub hidden: BTreeSet<usize>,
+    /// Cell of the last right click, for its menu.
+    menu_cell: Option<(usize, usize)>,
 }
 
 /// Order and position of the columns on screen, with the pinned ones in front.
@@ -94,20 +164,26 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(columns: &[Column], pinned: &BTreeSet<usize>, width: f32) -> Self {
+    fn new(
+        columns: &[Column],
+        pinned: &BTreeSet<usize>,
+        hidden: &BTreeSet<usize>,
+        width: f32,
+    ) -> Self {
         // The ones that don't fit behave as normal ones: otherwise they'd cover the rest for good.
         let mut used = 0.0;
         let mut order: Vec<usize> = pinned
             .iter()
             .copied()
-            .filter(|c| *c < columns.len())
+            .filter(|c| *c < columns.len() && !hidden.contains(c))
             .take_while(|c| {
                 used += columns[*c].width;
                 used <= width - MIN_FREE
             })
             .collect();
         let fixed = order.len();
-        let rest = (0..columns.len()).filter(|c| !order[..fixed].contains(c));
+        let rest =
+            (0..columns.len()).filter(|c| !order[..fixed].contains(c) && !hidden.contains(c));
         let rest: Vec<usize> = rest.collect();
         order.extend(rest);
 
@@ -200,7 +276,7 @@ impl TableState {
         let body = Rect::from_min_max(pos2(area.left() + gutter, header.bottom()), area.max);
         self.column = self.column.min(columns.len().saturating_sub(1));
 
-        let layout = Layout::new(columns, &self.pinned, body.width());
+        let layout = Layout::new(columns, &self.pinned, &self.hidden, body.width());
 
         let selected_before = self.list.selected;
         let column = self.column;
@@ -275,6 +351,7 @@ impl TableState {
                 ui.ctx().copy_text(source.copy_text(row, self.column));
             }
         }
+        let cell_event = self.cell_menu(&out, total, source);
 
         ui.painter().rect_filled(header, 0.0, p.panel);
         self.paint_gutter(ui, area, view, total);
@@ -286,6 +363,7 @@ impl TableState {
             &layout,
             columns,
             sort,
+            source,
         );
 
         // Vertical lines between columns.
@@ -315,7 +393,34 @@ impl TableState {
                 column: self.column,
             });
         }
-        event
+        event.or(cell_event)
+    }
+
+    /// The menu of the cell that got the right click, if the source gives one.
+    fn cell_menu(
+        &mut self,
+        out: &super::list::ListOutput,
+        total: usize,
+        source: &dyn TableSource,
+    ) -> Option<TableEvent> {
+        if out.response.secondary_clicked() {
+            self.menu_cell = out.clicked.map(|(row, _)| (row, self.column));
+        }
+        let (row, column) = self.menu_cell.filter(|(row, _)| *row < total)?;
+        let items = source.cell_menu(row, column);
+        if items.is_empty() {
+            self.menu_cell = None;
+            return None;
+        }
+        let mut chosen = None;
+        let open = out
+            .response
+            .context_menu(|ui| chosen = menu_items(ui, &items));
+        // Closed, the entries are no longer asked for on every frame.
+        if open.is_none() {
+            self.menu_cell = None;
+        }
+        chosen.map(|item| TableEvent::CellMenu { row, column, item })
     }
 
     /// ← and → go through the columns in the order they're shown.
@@ -385,6 +490,7 @@ impl TableState {
         layout: &Layout,
         columns: &mut [Column],
         sort: Option<Sort>,
+        source: &dyn TableSource,
     ) -> Option<TableEvent> {
         let p = palette(ui);
         let mut event = None;
@@ -416,6 +522,13 @@ impl TableState {
                 if ui.button(action).clicked() {
                     toggle = true;
                     ui.close();
+                }
+                let items = source.header_menu(c);
+                if !items.is_empty() {
+                    ui.separator();
+                }
+                if let Some(item) = menu_items(ui, &items) {
+                    event = Some(TableEvent::HeaderMenu { column: c, item });
                 }
             });
 
@@ -534,7 +647,12 @@ mod tests {
 
     #[test]
     fn pinned_columns_go_first_and_do_not_move() {
-        let layout = Layout::new(&columns(10), &BTreeSet::from([4, 0, 99]), 500.0);
+        let layout = Layout::new(
+            &columns(10),
+            &BTreeSet::from([4, 0, 99]),
+            &BTreeSet::new(),
+            500.0,
+        );
         assert_eq!(layout.fixed, 2);
         assert_eq!(layout.order[..4], [0, 4, 1, 2]);
         // Scrolled 250: the pinned ones are still there and the moving ones show from halfway through the 3rd.
@@ -546,8 +664,14 @@ mod tests {
     #[test]
     fn pinned_columns_never_cover_the_whole_table() {
         let all = (0..10).collect();
-        assert_eq!(Layout::new(&columns(10), &all, 500.0).fixed, 3);
-        assert_eq!(Layout::new(&columns(10), &all, 50.0).fixed, 0);
+        assert_eq!(
+            Layout::new(&columns(10), &all, &BTreeSet::new(), 500.0).fixed,
+            3
+        );
+        assert_eq!(
+            Layout::new(&columns(10), &all, &BTreeSet::new(), 50.0).fixed,
+            0
+        );
     }
 
     #[test]
@@ -590,6 +714,127 @@ mod tests {
         click(&mut h, 60.0, 100.0);
         assert_eq!(h.state().column, 0);
         assert_eq!(h.state().list.scroll.x(), x);
+    }
+
+    #[test]
+    fn hidden_columns_take_no_place() {
+        let layout = Layout::new(
+            &columns(5),
+            &BTreeSet::from([1, 3]),
+            &BTreeSet::from([1, 2]),
+            500.0,
+        );
+        assert_eq!(layout.order, [3, 0, 4]);
+        assert_eq!(layout.fixed, 1);
+        assert_eq!(layout.content_width(), 300.0);
+        assert_eq!(layout.column_at(150.0, 0.0), Some(0));
+    }
+
+    /// A source with menus: the cell's offers its row and column, the header's its column.
+    struct WithMenus;
+
+    impl TableSource for WithMenus {
+        fn rows(&self) -> usize {
+            100
+        }
+
+        fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+            Numbers.cell(row, column)
+        }
+
+        fn cell_menu(&self, row: usize, column: usize) -> Vec<MenuItem> {
+            vec![
+                MenuItem::new(1, format!("cell {row}/{column}")),
+                MenuItem::new(2, "off").enabled(false).separated(),
+            ]
+        }
+
+        fn header_menu(&self, column: usize) -> Vec<MenuItem> {
+            vec![MenuItem::new(3, format!("header {column}"))]
+        }
+    }
+
+    type MenuState = (TableState, Vec<TableEvent>, bool);
+
+    fn right_click(h: &mut Harness<'_, MenuState>, at: Pos2) {
+        h.hover_at(at);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(eframe::egui::Event::PointerButton {
+                pos: at,
+                button: eframe::egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+    }
+
+    fn menu_harness(menus: bool) -> Harness<'static, MenuState> {
+        let id = Id::unique(("table-menus", menus));
+        let mut columns = columns(5);
+        Harness::builder()
+            .with_size(vec2(600.0, 400.0))
+            .build_ui_state(
+                move |ui, (state, events, menus): &mut MenuState| {
+                    let source: &dyn TableSource = if *menus { &WithMenus } else { &Numbers };
+                    if let Some(event) = state.show(ui, id, &mut columns, None, source) {
+                        events.push(event);
+                    }
+                },
+                (TableState::default(), Vec::new(), menus),
+            )
+    }
+
+    #[test]
+    fn cell_and_header_menus_come_from_the_source() {
+        let mut h = menu_harness(true);
+        h.run_steps(2);
+        // Second row, second column: the gutter, a 100-point column and a 24-point row.
+        let cell = Pos2::new(160.0, 80.0);
+        right_click(&mut h, cell);
+        let (row, column) = (h.state().0.list.selected.unwrap(), h.state().0.column);
+        h.get_by_label(&format!("cell {row}/{column}")).click();
+        h.run_steps(2);
+        assert_eq!(
+            h.state().1,
+            [TableEvent::CellMenu {
+                row,
+                column,
+                item: 1
+            }]
+        );
+        // A disabled entry does nothing.
+        right_click(&mut h, cell);
+        h.get_by_label("off").click();
+        h.run_steps(2);
+        assert_eq!(h.state().1.len(), 1);
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+
+        // The header keeps pinning and adds the source's entries.
+        h.state_mut().1.clear();
+        let header = h.get_by_label("c2").rect().center();
+        right_click(&mut h, header);
+        h.get_by_label(tr(i18n::PIN_COLUMN));
+        h.get_by_label("header 2").click();
+        h.run_steps(2);
+        assert_eq!(h.state().1, [TableEvent::HeaderMenu { column: 2, item: 3 }]);
+    }
+
+    #[test]
+    fn without_entries_a_cell_has_no_menu() {
+        let mut h = menu_harness(false);
+        h.run_steps(2);
+        let buttons = |h: &Harness<'_, MenuState>| {
+            h.query_all_by_role(eframe::egui::accesskit::Role::Button)
+                .count()
+        };
+        let before = buttons(&h);
+        right_click(&mut h, Pos2::new(160.0, 80.0));
+        assert_eq!(h.state().0.list.selected, Some(1));
+        assert_eq!(buttons(&h), before);
+        assert!(h.state().1.is_empty());
     }
 
     #[test]

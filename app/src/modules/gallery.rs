@@ -386,7 +386,7 @@ impl Gallery {
                             .set(Arc::new(ValueDoc::new(text.into_bytes().into())));
                         self.scene = Scene::Value;
                     }
-                    None => {}
+                    Some(TableEvent::CellMenu { .. } | TableEvent::HeaderMenu { .. }) | None => {}
                 }
             }
             Scene::List => {

@@ -512,6 +512,14 @@ impl PostgresView {
                     }
                     self.layout_changed = true;
                 }
+                if let Some((key, hidden)) = out.hidden {
+                    if hidden.is_empty() {
+                        self.layout.hidden.remove(&key);
+                    } else {
+                        self.layout.hidden.insert(key, hidden);
+                    }
+                    self.layout_changed = true;
+                }
                 if let Some((key, filter)) = out.filter {
                     match filter {
                         Some(text) => self.layout.filters.insert(key, text),
@@ -940,6 +948,112 @@ mod tests {
             idle(v) && data(v).rows_len() == 5 && data(v).page_filter().is_empty()
         });
         assert!(!h.state().layout.filters.contains_key(key));
+        drop(h);
+        drop(runtime);
+    }
+
+    /// Right click at a point of the window, and waits for the menu.
+    fn right_click(h: &mut H, at: egui::Pos2) {
+        h.hover_at(at);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+    }
+
+    /// Centre of the cell of the first row `row` rows below the header `column`.
+    fn cell_at(h: &H, column: &str, row: usize) -> egui::Pos2 {
+        let header = h.get_by_label(column).rect();
+        egui::pos2(
+            header.center().x,
+            header.bottom() + 24.0 * row as f32 + 12.0,
+        )
+    }
+
+    fn choose(h: &mut H, entry: thunderdb_core::Text) {
+        h.get_by_label(tr(entry)).click();
+        h.run_steps(2);
+    }
+
+    #[test]
+    #[ignore = "needs the PostgreSQL from dev/compose.yaml"]
+    fn filter_and_sort_from_the_data() {
+        let (runtime, mut h) = connect();
+        filter_table(&mut h, "ui_celdas");
+        let key = "postgres.public.ui_celdas";
+
+        // The header's menu sorts (NULL goes first when descending) and stops sorting.
+        let nombre = h.get_by_label("Nombre").rect().center();
+        right_click(&mut h, nombre);
+        choose(&mut h, i18n::SORT_DESC);
+        until(&mut h, "descendente", |v| {
+            idle(v) && data(v).rows_len() == 5 && data(v).cell(0, 1).as_deref() == Some("5")
+        });
+        right_click(&mut h, nombre);
+        choose(&mut h, i18n::SORT_NONE);
+        until(&mut h, "sin orden", |v| {
+            idle(v) && data(v).rows_len() == 5 && data(v).cell(0, 1).as_deref() == Some("1")
+        });
+
+        // A hidden column is remembered, and shown again from the status bar or the menu.
+        let edad = h.get_by_label("edad").rect().center();
+        right_click(&mut h, edad);
+        choose(&mut h, i18n::HIDE_COLUMN);
+        assert!(h.query_by_label("edad").is_none());
+        assert_eq!(h.state().layout.hidden[key], ["edad"]);
+        h.get_by_label(&i18n::count(1, i18n::HIDDEN_COLUMN, i18n::HIDDEN_COLUMNS))
+            .click();
+        h.run_steps(2);
+        h.get_by_label("edad");
+        assert!(!h.state().layout.hidden.contains_key(key));
+        right_click(&mut h, edad);
+        choose(&mut h, i18n::HIDE_COLUMN);
+        right_click(&mut h, nombre);
+        choose(&mut h, i18n::SHOW_ALL_COLUMNS);
+        h.get_by_label("edad");
+
+        // From a cell: exclude a value (NULL stays), then keep only NULL.
+        let first = cell_at(&h, "Nombre", 0);
+        right_click(&mut h, first);
+        choose(&mut h, i18n::EXCLUDE_VALUE);
+        until(&mut h, "excluir", |v| idle(v) && data(v).count() == Some(4));
+        let null = cell_at(&h, "Nombre", 3);
+        right_click(&mut h, null);
+        assert!(h.query_by_label(tr(i18n::FILTER_BY_VALUE)).is_none());
+        choose(&mut h, i18n::MENU_IS_NULL);
+        until(&mut h, "es nulo", |v| idle(v) && data(v).count() == Some(1));
+        assert_eq!(data(h.state()).cell(0, 1).as_deref(), Some("5"));
+        let conditions = &data(h.state()).draft().conditions;
+        assert_eq!(conditions.len(), 2);
+        assert_eq!(conditions[1].op, Op::IsNull);
+
+        // Filter by a value in a fresh filter, and copy it.
+        h.get_by_label(tr(i18n::CLEAR_FILTER)).click();
+        h.run_steps(2);
+        until(&mut h, "sin filtro", |v| idle(v) && data(v).rows_len() == 5);
+        let quote = cell_at(&h, "Nombre", 2);
+        right_click(&mut h, quote);
+        choose(&mut h, i18n::FILTER_BY_VALUE);
+        until(&mut h, "filtrar", |v| idle(v) && data(v).count() == Some(1));
+        assert_eq!(data(h.state()).cell(0, 0).as_deref(), Some("O'Neil"));
+        let only = cell_at(&h, "Nombre", 0);
+        right_click(&mut h, only);
+        // The copy goes out in the frame of the click.
+        h.get_by_label(tr(i18n::COPY_VALUE)).click();
+        h.step();
+        let copied = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "O'Neil"));
+        assert!(copied);
         drop(h);
         drop(runtime);
     }

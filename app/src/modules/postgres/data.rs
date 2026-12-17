@@ -27,7 +27,9 @@ use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::icons;
-use crate::widgets::table::{Cell, CellKind, Column, Sort, TableEvent, TableSource, TableState};
+use crate::widgets::table::{
+    Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
+};
 
 const PAGE_SIZES: [usize; 4] = [100, 500, 1_000, 5_000];
 /// Width of `WHERE` / `AND` / `OR` in front of each condition, so the rows line up.
@@ -139,9 +141,9 @@ pub struct DataTab {
     notice: Option<(String, bool)>,
     choosing: Option<Choosing>,
     pub tx: TxState,
-    /// Pinned columns as they were saved, waiting for the columns to be known.
-    saved_pins: Option<Vec<String>>,
-    pins_seen: BTreeSet<usize>,
+    /// Pinned and hidden columns, saved by name in the profile.
+    pins: Remembered,
+    hidden: Remembered,
     /// Read the page again on the next frame (after applying changes).
     reload: bool,
 }
@@ -162,6 +164,63 @@ struct SavedFilter {
     sql: Option<String>,
 }
 
+/// A set of columns remembered by name in the profile (pinned, hidden): the saved ones are
+/// applied when the columns are known, and changes are reported to be saved.
+struct Remembered {
+    /// As they were saved, waiting for the columns.
+    saved: Option<Vec<String>>,
+    seen: BTreeSet<usize>,
+}
+
+impl Remembered {
+    fn new(saved: Option<&Vec<String>>) -> Self {
+        Self {
+            saved: saved.cloned(),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    /// The names to save if `current` changed since the last call.
+    fn changed(
+        &mut self,
+        current: &mut BTreeSet<usize>,
+        columns: &[ColumnInfo],
+    ) -> Option<Vec<String>> {
+        if let Some(saved) = self.saved.take() {
+            *current = saved
+                .iter()
+                .filter_map(|name| columns.iter().position(|c| c.name == *name))
+                .collect();
+            self.seen = current.clone();
+            return None;
+        }
+        if *current == self.seen {
+            return None;
+        }
+        self.seen = current.clone();
+        Some(
+            current
+                .iter()
+                .filter_map(|c| columns.get(*c).map(|c| c.name.clone()))
+                .collect(),
+        )
+    }
+}
+
+/// Entries of the cell and header menus.
+mod menu {
+    pub const FILTER: usize = 0;
+    pub const EXCLUDE: usize = 1;
+    pub const IS_NULL: usize = 2;
+    pub const NOT_NULL: usize = 3;
+    pub const COPY: usize = 4;
+    pub const SORT_ASC: usize = 10;
+    pub const SORT_DESC: usize = 11;
+    pub const SORT_NONE: usize = 12;
+    pub const HIDE: usize = 13;
+    pub const SHOW_ALL: usize = 14;
+}
+
 /// What the filter bar asks for.
 enum FilterAction {
     Apply,
@@ -175,6 +234,8 @@ pub struct DataOutput {
     pub pinned: Option<(String, Vec<String>)>,
     /// Table and its filter (`None`: without a filter).
     pub filter: Option<(String, Option<String>)>,
+    /// Table and its hidden columns.
+    pub hidden: Option<(String, Vec<String>)>,
 }
 
 impl DataTab {
@@ -200,7 +261,8 @@ impl DataTab {
             .unwrap_or_default();
         Self {
             id,
-            saved_pins: layout.pinned.get(&key).cloned(),
+            pins: Remembered::new(layout.pinned.get(&key)),
+            hidden: Remembered::new(layout.hidden.get(&key)),
             title,
             database,
             conn: Conn::Connecting,
@@ -247,7 +309,6 @@ impl DataTab {
             notice: None,
             choosing: None,
             tx: TxState::Idle,
-            pins_seen: BTreeSet::new(),
             reload: false,
         }
     }
@@ -506,6 +567,7 @@ impl DataTab {
         let mut out = DataOutput {
             pinned: None,
             filter: None,
+            hidden: None,
         };
         if std::mem::take(&mut self.reload) {
             self.load_page(link);
@@ -569,34 +631,18 @@ impl DataTab {
         self.grid(ui, link);
         self.dialogs(ui, link);
         self.poll_export(link);
-        out.pinned = self.pins_changed();
+        if !self.columns.is_empty() {
+            let key = self.key();
+            out.pinned = self
+                .pins
+                .changed(&mut self.table.pinned, &self.columns)
+                .map(|names| (key.clone(), names));
+            out.hidden = self
+                .hidden
+                .changed(&mut self.table.hidden, &self.columns)
+                .map(|names| (key, names));
+        }
         out
-    }
-
-    /// Pinned columns: the saved ones are applied when the columns are known, and it reports if they change.
-    fn pins_changed(&mut self) -> Option<(String, Vec<String>)> {
-        if self.columns.is_empty() {
-            return None;
-        }
-        if let Some(saved) = self.saved_pins.take() {
-            self.table.pinned = saved
-                .iter()
-                .filter_map(|name| self.columns.iter().position(|c| c.name == *name))
-                .collect();
-            self.pins_seen = self.table.pinned.clone();
-            return None;
-        }
-        if self.table.pinned == self.pins_seen {
-            return None;
-        }
-        self.pins_seen = self.table.pinned.clone();
-        let names = self
-            .table
-            .pinned
-            .iter()
-            .filter_map(|c| self.columns.get(*c).map(|c| c.name.clone()))
-            .collect();
-        Some((self.key(), names))
     }
 
     /// Top bar: the table, the filter and the editing buttons.
@@ -1083,6 +1129,19 @@ impl DataTab {
             if let Some(elapsed) = self.elapsed {
                 ui.weak(super::query::elapsed_label(elapsed));
             }
+            let hidden = self.table.hidden.len();
+            if hidden > 0
+                && ui
+                    .link(i18n::count(
+                        hidden,
+                        i18n::HIDDEN_COLUMN,
+                        i18n::HIDDEN_COLUMNS,
+                    ))
+                    .on_hover_text(tr(i18n::SHOW_ALL_COLUMNS))
+                    .clicked()
+            {
+                self.table.hidden.clear();
+            }
             if let Some((text, error)) = &self.notice {
                 ui.colored_label(if *error { p.error } else { p.ok }, text);
             }
@@ -1126,7 +1185,11 @@ impl DataTab {
         let id = Id::unique(("pg-data", self.id, ui.scope_id()));
         let mut widths = std::mem::take(&mut self.widths);
         let mut table = std::mem::take(&mut self.table);
-        let source = DataRows { tab: self, meta };
+        let source = DataRows {
+            tab: self,
+            meta,
+            hidden: table.hidden.len(),
+        };
         let event = table.show(ui, id, &mut widths, sort, &source);
         self.widths = widths;
         self.table = table;
@@ -1143,8 +1206,88 @@ impl DataTab {
                 self.request_page(link);
             }
             Some(TableEvent::Open { row, column }) => self.open_cell(link, row, column),
+            Some(TableEvent::CellMenu { row, column, item }) => {
+                if item == menu::COPY {
+                    ui.ctx()
+                        .copy_text(self.value(row, column).unwrap_or_default());
+                } else {
+                    self.filter_by_cell(link, row, column, item);
+                }
+            }
+            Some(TableEvent::HeaderMenu { column, item }) => self.header_action(link, column, item),
             _ => {}
         }
+    }
+
+    /// "Filter by this value" and the like: one more condition, applied at once.
+    pub fn filter_by_cell(&mut self, link: &Link, row: usize, column: usize, item: usize) {
+        let Meta::Ready(meta) = &self.meta else {
+            return;
+        };
+        let Some(read) = self
+            .rows
+            .get(row)
+            .map(|r| r.get(column).and_then(|v| v.as_deref()))
+        else {
+            return;
+        };
+        let (value, exclude) = match item {
+            menu::FILTER => (read, false),
+            menu::EXCLUDE => (read, true),
+            menu::IS_NULL => (None, false),
+            menu::NOT_NULL => (None, true),
+            _ => return,
+        };
+        let Some(condition) = Condition::matching(meta, column, value, exclude) else {
+            return;
+        };
+        let Some(sql) = condition.sql(meta) else {
+            return;
+        };
+        match &mut self.sql {
+            // What was written by hand is kept: the condition is added to it.
+            Some(written) if written.text.trim() != written.generated.trim() => {
+                written.text = filter::all_of(&[&written.text, &sql]);
+            }
+            _ => {
+                self.sql = None;
+                if self.draft.any && self.draft.conditions.len() > 1 {
+                    // With OR one more condition would show more rows, not fewer: the ones
+                    // shown AND the new one, which only SQL can say.
+                    let generated = self.draft.sql(meta);
+                    self.sql = Some(SqlFilter {
+                        text: filter::all_of(&[&generated, &sql]),
+                        generated,
+                    });
+                } else {
+                    self.draft.any = false;
+                    if !self.draft.conditions.contains(&condition) {
+                        self.draft.conditions.push(condition);
+                    }
+                }
+            }
+        }
+        self.apply_filter(link);
+    }
+
+    fn header_action(&mut self, link: &Link, column: usize, item: usize) {
+        let order = match item {
+            menu::SORT_ASC => Some((column, false)),
+            menu::SORT_DESC => Some((column, true)),
+            menu::SORT_NONE => None,
+            menu::HIDE => {
+                self.table.hidden.insert(column);
+                return;
+            }
+            menu::SHOW_ALL => {
+                self.table.hidden.clear();
+                return;
+            }
+            _ => return,
+        };
+        self.query.order = order;
+        self.query.page = 0;
+        self.request_page(link);
     }
 
     /// Double click: edit if possible, otherwise view the value.
@@ -1377,6 +1520,8 @@ impl DataTab {
 struct DataRows<'a> {
     tab: &'a DataTab,
     meta: &'a TableMeta,
+    /// Hidden columns: the table state is out of the tab while it is drawn.
+    hidden: usize,
 }
 
 impl TableSource for DataRows<'_> {
@@ -1432,5 +1577,61 @@ impl TableSource for DataRows<'_> {
 
     fn copy_text(&self, row: usize, column: usize) -> String {
         self.tab.value(row, column).unwrap_or_default()
+    }
+
+    /// Filter by the value as it was read. New rows and cut values can't be filtered by.
+    fn cell_menu(&self, row: usize, column: usize) -> Vec<MenuItem> {
+        let tab = self.tab;
+        let read = tab
+            .rows
+            .get(row)
+            .map(|r| r.get(column).and_then(|v| v.as_deref()));
+        let usable = |value: &str| !edit::is_cut(value) && !tab.big.contains_key(&(row, column));
+        let mut items = match read {
+            Some(None) => vec![
+                MenuItem::new(menu::IS_NULL, tr(i18n::MENU_IS_NULL)),
+                MenuItem::new(menu::NOT_NULL, tr(i18n::MENU_NOT_NULL)),
+            ],
+            Some(Some(value)) => {
+                let can = usable(value);
+                vec![
+                    MenuItem::new(menu::FILTER, tr(i18n::FILTER_BY_VALUE)).enabled(can),
+                    MenuItem::new(menu::EXCLUDE, tr(i18n::EXCLUDE_VALUE)).enabled(can),
+                ]
+            }
+            None => vec![
+                MenuItem::new(menu::FILTER, tr(i18n::FILTER_BY_VALUE)).enabled(false),
+                MenuItem::new(menu::EXCLUDE, tr(i18n::EXCLUDE_VALUE)).enabled(false),
+            ],
+        };
+        let can_query = tab.can_query();
+        for item in &mut items {
+            item.enabled &= can_query;
+        }
+        items.push(MenuItem::new(menu::COPY, tr(i18n::COPY_VALUE)).separated());
+        items
+    }
+
+    fn header_menu(&self, column: usize) -> Vec<MenuItem> {
+        let tab = self.tab;
+        let can = matches!(tab.running.map(|r| r.1), None | Some(Work::Count));
+        let order = tab.query.order;
+        let shown = tab.columns.len().saturating_sub(self.hidden);
+        let mut items = vec![
+            MenuItem::new(menu::SORT_ASC, tr(i18n::SORT_ASC))
+                .enabled(can && order != Some((column, false))),
+            MenuItem::new(menu::SORT_DESC, tr(i18n::SORT_DESC))
+                .enabled(can && order != Some((column, true))),
+            MenuItem::new(menu::SORT_NONE, tr(i18n::SORT_NONE))
+                .enabled(can && order.is_some_and(|(c, _)| c == column)),
+            // The last visible column stays: a table without columns explains nothing.
+            MenuItem::new(menu::HIDE, tr(i18n::HIDE_COLUMN))
+                .enabled(shown > 1)
+                .separated(),
+        ];
+        if self.hidden > 0 {
+            items.push(MenuItem::new(menu::SHOW_ALL, tr(i18n::SHOW_ALL_COLUMNS)));
+        }
+        items
     }
 }
