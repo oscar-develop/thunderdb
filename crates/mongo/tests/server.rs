@@ -1,5 +1,5 @@
-//! Tests against the MongoDBs in `dev/compose.yaml`: 27040 without authentication and 27041 with
-//! user `admin` / `clave-mongo`.
+//! Tests against the MongoDBs in `dev/compose.yaml`: 27040 without authentication, 27041 with user
+//! `admin` / `clave-mongo` and 27042, a MongoDB 4.0 without authentication.
 //!
 //! `cargo test -p thunderdb-mongo --test server -- --ignored`
 
@@ -32,6 +32,7 @@ use tokio::sync::Notify;
 
 const OPEN: u16 = 27040;
 const AUTH: u16 = 27041;
+const MONGO_4: u16 = 27042;
 
 fn target(port: u16, config: &[(&str, Json)], password: &str) -> Target {
     let mut profile = Profile::new(&MongoModule);
@@ -49,7 +50,11 @@ fn open(config: &[(&str, Json)]) -> Target {
 
 /// Prepares a database with the driver, apart from the session.
 async fn setup(database: &str) -> mongodb::Database {
-    let client = open(&[]).client().await.unwrap();
+    setup_on(OPEN, database).await
+}
+
+async fn setup_on(port: u16, database: &str) -> mongodb::Database {
+    let client = target(port, &[], "").client().await.unwrap();
     let db = client.database(database);
     db.drop().await.unwrap();
     let gente = db.collection::<Document>("gente");
@@ -225,6 +230,61 @@ async fn probe_with_and_without_authentication() {
     assert_eq!(error.title, thunderdb_mongo::conn::UNAUTHORIZED);
     let unreachable = target(1, &[("connect_timeout", 1.into())], "");
     assert!(unreachable.probe().await.is_err());
+}
+
+/// The official driver refuses servers older than 4.4; the vendored one is patched (see
+/// `vendor/PATCHES.md`) and must still browse, read and query a MongoDB 4.0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs dev/compose.yaml"]
+async fn old_server_4_0() {
+    const DB: &str = "thunderdb_antiguo";
+    let info = target(MONGO_4, &[], "").probe().await.unwrap();
+    assert!(info.version.starts_with("4.0"), "{info:?}");
+    setup_on(MONGO_4, DB).await;
+    let (mut s, _) = Session::open(target(MONGO_4, &[], "")).await;
+
+    let databases = s.load(NodeRef::Databases).await.unwrap();
+    assert!(databases.iter().any(|d| d.name == DB));
+    let collections = s.load(NodeRef::Database(DB.into())).await.unwrap();
+    let gente = collections.iter().find(|c| c.name == "gente").unwrap();
+    assert_eq!(gente.detail, "250");
+    let indexes = s.load(gente.node.clone().unwrap()).await.unwrap();
+    assert!(indexes.iter().any(|i| i.name == "por_nombre"));
+
+    let mut query = find(DB, doc! { "ciudad": "Lleida" }, 50);
+    query.sort = doc! { "edad": -1, "_id": 1 };
+    let page = s.page(1, Source::Find(Box::new(query))).await.unwrap();
+    assert_eq!(page.docs.len(), 50);
+    assert!(page.more);
+
+    s.0.send(MongoCmd::Count {
+        tab: 1,
+        run: 2,
+        find: Box::new(find(DB, doc! { "edad": { "$lt": 10 } }, 0)),
+    });
+    loop {
+        if let MongoEvt::Counted { result, .. } = s.event().await {
+            assert_eq!(result.unwrap(), 30);
+            break;
+        }
+    }
+    let pipeline = docs::parse_pipeline(r#"[{"$group": {"_id": "$ciudad"}}]"#).unwrap();
+    let grouped = s
+        .page(
+            3,
+            Source::Aggregate {
+                database: DB.into(),
+                collection: "gente".into(),
+                pipeline,
+                skip: 0,
+                limit: 100,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(grouped.cells.len(), 2);
+    let reply = s.command(4, DB, doc! { "buildInfo": 1 }).await.unwrap();
+    assert!(reply.contains("\"4.0."), "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

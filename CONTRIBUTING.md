@@ -50,8 +50,8 @@ cargo bench -p thunderdb-postgres --bench rows
 ## Tests against real servers
 
 The normal tests need nothing. The integration tests use the servers in `dev/compose.yaml` (Redis 8, Redis 6, Valkey,
-Redis with TLS, PostgreSQL 17 with SSL and two MongoDB 8), which only listen on this computer, on ports 6390 to 6393,
-5440, 27040 and 27041, and keep nothing when stopped. The passwords in that file are for these local test servers only.
+Redis with TLS, PostgreSQL 17 with SSL, two MongoDB 8 and a MongoDB 4.0), which only listen on this computer, on ports 6390 to 6393,
+5440, 27040, 27041 and 27042, and keep nothing when stopped. The passwords in that file are for these local test servers only.
 
 ```powershell
 docker compose -f dev/compose.yaml up -d

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/redis", "crates/postgres", "crates/mongo", "app"]
+# Patched dependencies (see vendor/PATCHES.md): neither built as members nor linted.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "1.2.1"
@@ -40,7 +42,8 @@ jiff = "1"
 keyring = "4"
 log = "0.4"
 # Official driver. With rustls and its own DNS resolution (for mongodb+srv URLs).
-mongodb = "3"
+# Patched to also open servers older than MongoDB 4.4: see vendor/PATCHES.md.
+mongodb = "=3.11.0"
 nucleo-matcher = "0.3"
 # Native file dialogs. On Linux, through the desktop portal (no GTK).
 # Only to ask GitHub for the latest version. rustls with aws-lc-rs, like everything else.
@@ -63,6 +66,9 @@ tokio-postgres-rustls-improved = { version = "0.17", default-features = false, f
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "serde"] }
 zeroize = "1"
+
+[patch.crates-io]
+mongodb = { path = "vendor/mongodb" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
