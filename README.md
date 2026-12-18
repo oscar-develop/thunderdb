@@ -148,6 +148,7 @@ menu of stages and saved pipelines. A Schema tab that samples the collection and
 shows each index's size and usage and creates or drops them, and a Validation tab to edit the rules or generate a
 `$jsonSchema` from the sample. Insert, replace and delete; exact counts;
 export to JSON; and a `runCommand` console with history. `mongodb://` and `mongodb+srv://` connection strings.
+Works with servers as old as MongoDB 3.6.
 
 **Filters without writing queries.** In all three, a filter can be built by choosing instead of writing:
 `[field] [operator] [value]` conditions for PostgreSQL tables and MongoDB collections, joined by all or any of them,
@@ -161,6 +162,9 @@ is remembered, and a right click on a cell filters by its value or excludes it.
 
 **Tabs.** Several connections open at once, each in its own tab. Drag tabs to reorder them, and open the same collection
 or table more than once to compare.
+
+**Connections.** The sidebar lists them by kind or all together. Mark the ones you use most as favorites to keep them in
+their own group at the top, and drag them to put them in any order.
 
 **Safe by default**
 
@@ -261,6 +265,7 @@ Downloads from GitHub happen only when you choose **Update now**.
 | `crates/core` | Profiles, secrets, storage, messaging between the window and the workers, the module contract |
 | `crates/redis`, `crates/postgres`, `crates/mongo` | The logic of each database. They don't depend on the UI |
 | `app` | The interface ([egui](https://github.com/emilk/egui) with glow). `widgets/` holds the shared table, tree, list, editor and console |
+| `vendor/mongodb` | The official MongoDB driver, patched to accept servers older than 4.4 ([vendor/PATCHES.md](vendor/PATCHES.md)) |
 | `packaging/windows` | Installer (Inno Setup), MSI (WiX) and the script that builds them with the ZIP |
 
 Built on [tokio](https://tokio.rs), [redis-rs](https://github.com/redis-rs/redis-rs),
@@ -274,7 +279,7 @@ A new database is a crate with its logic plus a view in `app/src/modules`, regis
 ## Status
 
 ThunderDB 1.0 is the first public release. Redis, PostgreSQL and MongoDB are complete and tested against Redis 6 and 8,
-Valkey 8, PostgreSQL 17 and MongoDB 8. Not tested yet: macOS and Linux by hand, remote servers with real latency,
+Valkey 8, PostgreSQL 17, MongoDB 4.0 and MongoDB 8. Not tested yet: macOS and Linux by hand, remote servers with real latency,
 PostgreSQL older than 17, and MongoDB replica sets, sharding or TLS. Bug reports for any of these are very welcome.
 
 Next: an HTTP client module, and more databases.

@@ -53,6 +53,8 @@ pub enum StorageCmd {
         secrets: BTreeMap<String, Option<Secret>>,
     },
     DeleteProfile(ProfileId),
+    /// Saves the profiles in this order (as dragged in the sidebar). Those missing go last.
+    ReorderProfiles(Vec<ProfileId>),
     LoadSecrets(ProfileId),
     LoadHistory(ProfileId),
     SaveHistory(ProfileId, History),
@@ -215,6 +217,15 @@ impl Service {
                 }
                 out.blocking_send(id, StorageEvt::ProfileDeleted(profile))
             }
+            StorageCmd::ReorderProfiles(order) => {
+                let position = |id: &ProfileId| order.iter().position(|o| o == id);
+                match self.update_profiles(|all| {
+                    all.sort_by_key(|p| position(&p.id).unwrap_or(usize::MAX))
+                }) {
+                    Ok(()) => Ok(()),
+                    Err(e) => fail(SAVE_FAILED, e),
+                }
+            }
             StorageCmd::LoadSecrets(profile) => {
                 let keys = match store::load_json::<Vec<Profile>>(&self.profiles_path()) {
                     Ok(Loaded::Ok(all)) => all
@@ -320,6 +331,7 @@ mod tests {
             name: name.into(),
             config: Config::new(),
             secrets: Default::default(),
+            favorite: false,
         }
     }
 
@@ -394,6 +406,36 @@ mod tests {
             panic!()
         };
         assert_eq!(profiles.len(), 2);
+    }
+
+    #[test]
+    fn reorder_and_favorite_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut storage = start(dir.path(), &Arc::default());
+        let (a, b, mut c) = (profile("a"), profile("b"), profile("c"));
+        c.favorite = true;
+        for p in [&a, &b, &c] {
+            storage.link.send(StorageCmd::SaveProfile {
+                profile: p.clone(),
+                secrets: BTreeMap::new(),
+            });
+            wait(&mut storage);
+        }
+        // `a` is not in the list: it goes last.
+        storage
+            .link
+            .send(StorageCmd::ReorderProfiles(vec![c.id, b.id]));
+        storage.link.send(StorageCmd::Load {
+            first_lang: Lang::Es,
+        });
+        let StorageEvt::Loaded { profiles, .. } = wait(&mut storage) else {
+            panic!()
+        };
+        let names: Vec<&str> = profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["c", "b", "a"]);
+        assert!(profiles[0].favorite && !profiles[1].favorite);
+        let on_disk = std::fs::read_to_string(dir.path().join("profiles.json")).unwrap();
+        assert_eq!(on_disk.matches("favorite").count(), 1, "{on_disk}");
     }
 
     #[test]

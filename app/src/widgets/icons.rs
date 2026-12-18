@@ -106,6 +106,40 @@ pub const SLIDERS: Icon = Icon {
     ],
 };
 
+/// Four squares: every kind of connection together.
+pub const ALL: Icon = Icon {
+    strokes: &[
+        &[
+            (4.5, 4.5),
+            (10.5, 4.5),
+            (10.5, 10.5),
+            (4.5, 10.5),
+            (4.5, 4.5),
+        ],
+        &[
+            (13.5, 4.5),
+            (19.5, 4.5),
+            (19.5, 10.5),
+            (13.5, 10.5),
+            (13.5, 4.5),
+        ],
+        &[
+            (4.5, 13.5),
+            (10.5, 13.5),
+            (10.5, 19.5),
+            (4.5, 19.5),
+            (4.5, 13.5),
+        ],
+        &[
+            (13.5, 13.5),
+            (19.5, 13.5),
+            (19.5, 19.5),
+            (13.5, 19.5),
+            (13.5, 13.5),
+        ],
+    ],
+};
+
 /// A grid: a table's rows.
 pub const TABLE: Icon = Icon {
     strokes: &[
@@ -186,5 +220,60 @@ pub fn icon_button(ui: &mut Ui, icon: &Icon, label: &str) -> Response {
     }
     let color = if active { p.ink } else { p.muted };
     paint(ui.painter(), rect.shrink(4.5), icon, color);
+    response.on_hover_text(label)
+}
+
+/// Star to pin or mark as favorite: filled with amber if `on`.
+pub fn star(ui: &mut Ui, on: bool, label: &str) -> eframe::egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(eframe::egui::vec2(20.0, 20.0), eframe::egui::Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, ui.is_enabled(), label)
+    });
+    let p = palette(ui);
+    let color = if on {
+        p.accent_ink
+    } else if response.hovered() {
+        p.ink
+    } else {
+        p.muted
+    };
+    let points: Vec<eframe::egui::Pos2> = (0..10)
+        .map(|i| {
+            let angle = std::f32::consts::PI * (i as f32 / 5.0) - std::f32::consts::FRAC_PI_2;
+            let radius = if i % 2 == 0 { 7.0 } else { 3.0 };
+            rect.center() + eframe::egui::vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    let fill = if on {
+        color
+    } else {
+        eframe::egui::Color32::TRANSPARENT
+    };
+    // The star isn't convex: it's filled with a triangle per point and the central pentagon.
+    if on {
+        let inner: Vec<_> = points.iter().copied().skip(1).step_by(2).collect();
+        ui.painter().add(eframe::egui::Shape::convex_polygon(
+            inner.clone(),
+            fill,
+            eframe::egui::Stroke::NONE,
+        ));
+        for i in 0..5 {
+            let tip = points[i * 2];
+            let left = points[(i * 2 + 9) % 10];
+            let right = points[i * 2 + 1];
+            ui.painter().add(eframe::egui::Shape::convex_polygon(
+                vec![tip, right, left],
+                fill,
+                eframe::egui::Stroke::NONE,
+            ));
+        }
+    }
+    let mut outline = points;
+    outline.push(outline[0]);
+    ui.painter().add(eframe::egui::Shape::line(
+        outline,
+        eframe::egui::Stroke::new(1.2, color),
+    ));
     response.on_hover_text(label)
 }

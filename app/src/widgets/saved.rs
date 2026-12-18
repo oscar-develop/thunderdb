@@ -61,7 +61,7 @@ pub fn menu_with(
         let clicked = ui
             .add_enabled_ui(can_pin, |ui| {
                 ui.horizontal(|ui| {
-                    star(ui, pinned, text).clicked()
+                    icons::star(ui, pinned, text).clicked()
                         | ui.add(Button::new(text).frame(false)).clicked()
                 })
                 .inner
@@ -125,7 +125,7 @@ pub fn menu_with(
                 ui.horizontal(|ui| {
                     let pinned = layout.is_favorite(key, text);
                     let label = tr(if pinned { i18n::UNPIN } else { i18n::PIN });
-                    if star(ui, pinned, label).clicked() {
+                    if icons::star(ui, pinned, label).clicked() {
                         layout.toggle_favorite(key, text, "");
                         *changed = true;
                     }
@@ -143,59 +143,4 @@ pub fn menu_with(
         });
     });
     pick
-}
-
-/// Star to pin: filled with amber if pinned.
-fn star(ui: &mut Ui, pinned: bool, label: &str) -> eframe::egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(eframe::egui::vec2(20.0, 20.0), eframe::egui::Sense::click());
-    response.widget_info(|| {
-        eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, ui.is_enabled(), label)
-    });
-    let p = palette(ui);
-    let color = if pinned {
-        p.accent_ink
-    } else if response.hovered() {
-        p.ink
-    } else {
-        p.muted
-    };
-    let points: Vec<eframe::egui::Pos2> = (0..10)
-        .map(|i| {
-            let angle = std::f32::consts::PI * (i as f32 / 5.0) - std::f32::consts::FRAC_PI_2;
-            let radius = if i % 2 == 0 { 7.0 } else { 3.0 };
-            rect.center() + eframe::egui::vec2(angle.cos(), angle.sin()) * radius
-        })
-        .collect();
-    let fill = if pinned {
-        color
-    } else {
-        eframe::egui::Color32::TRANSPARENT
-    };
-    // The star isn't convex: it's filled with a triangle per point and the central pentagon.
-    if pinned {
-        let inner: Vec<_> = points.iter().copied().skip(1).step_by(2).collect();
-        ui.painter().add(eframe::egui::Shape::convex_polygon(
-            inner.clone(),
-            fill,
-            eframe::egui::Stroke::NONE,
-        ));
-        for i in 0..5 {
-            let tip = points[i * 2];
-            let left = points[(i * 2 + 9) % 10];
-            let right = points[i * 2 + 1];
-            ui.painter().add(eframe::egui::Shape::convex_polygon(
-                vec![tip, right, left],
-                fill,
-                eframe::egui::Stroke::NONE,
-            ));
-        }
-    }
-    let mut outline = points;
-    outline.push(outline[0]);
-    ui.painter().add(eframe::egui::Shape::line(
-        outline,
-        eframe::egui::Stroke::new(1.2, color),
-    ));
-    response.on_hover_text(label)
 }

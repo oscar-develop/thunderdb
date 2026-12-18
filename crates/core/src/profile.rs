@@ -33,6 +33,9 @@ pub struct Profile {
     /// Fields with a secret saved in the keyring (only their names).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub secrets: BTreeSet<String>,
+    /// Shown first, in its own group of the sidebar.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
 }
 
 impl Profile {
@@ -43,6 +46,7 @@ impl Profile {
             name: String::new(),
             config: module.profile_schema().defaults(),
             secrets: BTreeSet::new(),
+            favorite: false,
         }
     }
 

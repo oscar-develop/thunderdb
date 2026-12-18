@@ -68,8 +68,10 @@ macro_rules! texts {
 
 texts! {
     ADD = "Añadir", "Afegeix", "Add";
+    ADD_FAVORITE = "Añadir a favoritas", "Afegeix a preferides", "Add to favorites";
     ADD_ITEM = "Añadir un elemento", "Afegeix un element", "Add an item";
     ADVANCED = "Avanzado", "Avançat", "Advanced";
+    ALL_CONNECTIONS = "Todas", "Totes", "All";
     ANOTHER_FIELD = "Otro campo", "Un altre camp", "Another field";
     APPEARANCE = "Aspecto", "Aspecte", "Appearance";
     AT_THE_END = "Al final", "Al final", "At the end";
@@ -90,6 +92,7 @@ texts! {
     COMPACT_JSON = "Compactar", "Compacta", "Compact";
     CONNECTING = "Conectando…", "Connectant…", "Connecting…";
     CONNECTIONS = "Conexiones", "Connexions", "Connections";
+    CONNECTION_TYPE = "¿Qué tipo de conexión?", "Quin tipus de connexió?", "What kind of connection?";
     CONSOLE = "Consola", "Consola", "Console";
     CONTINUE = "Continuar", "Continua", "Continue";
     COPY = "Copiar", "Copia", "Copy";
@@ -117,6 +120,7 @@ texts! {
     EVICTED = "expulsadas", "expulsades", "evicted";
     EXPIRES_IN = "Caduca en", "Caduca en", "Expires in";
     EXPIRY = "Caducidad", "Caducitat", "Expiry";
+    FAVORITE_CONNECTIONS = "Favoritas", "Preferides", "Favorites";
     FIELD = "Campo", "Camp", "Field";
     FIELDS = "Campos", "Camps", "Fields";
     FILTER = "Filtrar", "Filtra", "Filter";
@@ -189,6 +193,8 @@ texts! {
     ONLY_FIRST = "Solo se ve el principio:", "Només se'n veu el principi:", "Only the beginning is shown:";
     OPEN = "Abrir", "Obre", "Open";
     OPS_PER_SECOND = "Comandos por segundo", "Ordres per segon", "Commands per second";
+    OTHER_CONNECTIONS = "Otras", "Altres", "Others";
+    REMOVE_FAVORITE = "Quitar de favoritas", "Treu de preferides", "Remove from favorites";
     PEAK = "pico", "pic", "peak";
     PENDING_CLOSE = "Hay trabajo sin terminar", "Hi ha feina sense acabar", "Work in progress";
     PERF = "Rendimiento", "Rendiment", "Performance";
