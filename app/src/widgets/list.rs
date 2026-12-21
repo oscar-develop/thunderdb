@@ -31,6 +31,8 @@ pub struct ListSpec {
     pub content_width: f32,
     /// Paints the background of the selected row and the one under the mouse.
     pub highlight: bool,
+    /// The list also reports drags (for choosing text inside the rows).
+    pub drag: bool,
 }
 
 impl ListSpec {
@@ -42,6 +44,7 @@ impl ListSpec {
             total,
             content_width: 0.0,
             highlight: true,
+            drag: false,
         }
     }
 }
@@ -91,7 +94,12 @@ impl ListState {
             total,
             spec.content_width,
         );
-        let response = ui.interact(viewport.rect, id, Sense::click());
+        let sense = if spec.drag {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let response = ui.interact(viewport.rect, id, sense);
         let mut clicked = None;
         if let Some(pos) = response.interact_pointer_pos()
             && (response.clicked() || response.secondary_clicked())

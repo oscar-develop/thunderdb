@@ -286,6 +286,7 @@ impl TableState {
             total,
             content_width: layout.content_width(),
             highlight: true,
+            drag: false,
         };
         let mut shown_slots: Option<Vec<usize>> = None;
         let out = self.list.show(ui, id, &spec, |painter, view, row| {

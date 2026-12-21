@@ -110,6 +110,9 @@ texts! {
     CONSOLE = "Consola", "Consola", "Console";
     CONTINUE = "Continuar", "Continua", "Continue";
     COPY = "Copiar", "Copia", "Copy";
+    COPY_LINE = "Copiar la línea", "Copia la línia", "Copy line";
+    COPY_SELECTION = "Copiar lo seleccionado", "Copia la selecció", "Copy selection";
+    DRAG_TO_SELECT = "Arrastra para seleccionar texto; Ctrl+C o clic derecho para copiar", "Arrossega per seleccionar text; Ctrl+C o clic dret per copiar", "Drag to select text; Ctrl+C or right-click to copy";
     COPY_ERROR = "Copiar el error", "Copia l'error", "Copy error";
     COPY_KEY = "Copiar el nombre", "Copia el nom", "Copy name";
     DAYS = "días", "dies", "days";

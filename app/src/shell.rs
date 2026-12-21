@@ -1201,6 +1201,7 @@ const SHORTCUTS: &[(&str, thunderdb_core::Text)] = &[
     ("Ctrl+E", i18n::SHORTCUT_EXPLAIN),
     ("Ctrl+Shift+F", i18n::SHORTCUT_FORMAT),
     ("Ctrl+S", i18n::SHORTCUT_SAVE_VALUE),
+    ("Ctrl+C", i18n::DRAG_TO_SELECT),
     ("Enter", i18n::SHORTCUT_ENTER),
     ("Esc", i18n::SHORTCUT_ESCAPE),
     ("Ctrl+Tab / Ctrl+Shift+Tab", i18n::SHORTCUT_TABS),
