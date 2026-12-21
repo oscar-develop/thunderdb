@@ -16,6 +16,7 @@ pub mod storage;
 pub mod store;
 pub mod text;
 pub mod tree;
+pub mod url;
 pub mod value;
 
 pub use error::{CoreError, UiError};

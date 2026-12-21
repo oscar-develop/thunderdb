@@ -225,10 +225,23 @@ impl ScramVersion {
         server_final.validate(salted_password.as_slice(), &client_final, self)?;
 
         if !server_final.done {
-            return Err(Error::authentication_error(
-                "SCRAM",
-                "expected SCRAM authentication to have completed",
-            ));
+            // ThunderDB: servers older than MongoDB 4.4 ignore `skipEmptyExchange` and wait for
+            // one more `saslContinue` with an empty payload before they finish the conversation.
+            let noop = SaslContinue::new(
+                source.to_string(),
+                server_final.conversation_id.clone(),
+                Vec::new(),
+                server_api.cloned(),
+            )
+            .into_command();
+            let response = conn.send_message(noop).await?;
+            let response = SaslResponse::parse("SCRAM", response.auth_response_body("SCRAM")?)?;
+            if !response.done {
+                return Err(Error::authentication_error(
+                    "SCRAM",
+                    "expected SCRAM authentication to have completed",
+                ));
+            }
         }
 
         if should_update_cache {

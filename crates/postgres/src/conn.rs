@@ -137,6 +137,12 @@ impl Target {
 
         let (mut config, ssl) = if profile.str("mode") == "url" {
             let (text, ssl) = take_ssl_mode(secret("url").trim());
+            // A URL's password may be pasted without encoding; `key=value` text is left alone.
+            let text = if text.starts_with("postgres://") || text.starts_with("postgresql://") {
+                thunderdb_core::url::encode_userinfo(&text)
+            } else {
+                text
+            };
             let config = Config::from_str(&text).map_err(|e| UiError::new(BAD_CONFIG, e))?;
             (config, ssl.unwrap_or(Ssl::Prefer))
         } else {

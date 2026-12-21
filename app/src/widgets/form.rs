@@ -104,7 +104,9 @@ impl ProfileForm {
             self.test_result(ui);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(primary_button(ui, tr(i18n::SAVE))).clicked() {
+                if ui.add(primary_button(ui, tr(i18n::SAVE))).clicked()
+                    || (!popup_open && crate::theme::enter_submits(ui))
+                {
                     action = self.submit();
                 }
                 if ui.button(tr(i18n::CANCEL)).clicked() {

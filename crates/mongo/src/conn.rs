@@ -85,7 +85,7 @@ impl Target {
             if !url.starts_with("mongodb://") && !url.starts_with("mongodb+srv://") {
                 return Err(UiError::new(BAD_CONFIG, "mongodb://… o mongodb+srv://…"));
             }
-            Source::Url(url)
+            Source::Url(thunderdb_core::url::encode_userinfo(&url))
         } else {
             let host = profile.str("host").trim();
             if host.is_empty() {

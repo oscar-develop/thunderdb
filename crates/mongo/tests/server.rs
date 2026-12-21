@@ -1,5 +1,6 @@
 //! Tests against the MongoDBs in `dev/compose.yaml`: 27040 without authentication, 27041 with user
-//! `admin` / `clave-mongo` and 27042, a MongoDB 4.0 without authentication.
+//! `admin` / `clave-mongo` 27042, a MongoDB 4.0 without authentication, and 27043, a MongoDB 4.0 with user `admin` /
+//! `clave%12,mongo`.
 //!
 //! `cargo test -p thunderdb-mongo --test server -- --ignored`
 
@@ -33,6 +34,7 @@ use tokio::sync::Notify;
 const OPEN: u16 = 27040;
 const AUTH: u16 = 27041;
 const MONGO_4: u16 = 27042;
+const MONGO_4_AUTH: u16 = 27043;
 
 fn target(port: u16, config: &[(&str, Json)], password: &str) -> Target {
     let mut profile = Profile::new(&MongoModule);
@@ -230,6 +232,34 @@ async fn probe_with_and_without_authentication() {
     assert_eq!(error.title, thunderdb_mongo::conn::UNAUTHORIZED);
     let unreachable = target(1, &[("connect_timeout", 1.into())], "");
     assert!(unreachable.probe().await.is_err());
+}
+
+/// Before 4.4 the server wants one more empty SCRAM round, which the official driver no longer
+/// sends (patched, see `vendor/PATCHES.md`). The password has `%` and `,`, pasted raw or encoded.
+#[tokio::test]
+#[ignore = "needs dev/compose.yaml"]
+async fn old_server_with_password() {
+    let user = [("username", "admin".into())];
+    let info = target(MONGO_4_AUTH, &user, "clave%12,mongo")
+        .probe()
+        .await
+        .unwrap();
+    assert!(info.version.starts_with("4.0"), "{info:?}");
+    let error = target(MONGO_4_AUTH, &user, "mala")
+        .probe()
+        .await
+        .unwrap_err();
+    assert!(error.title.en.contains("password"), "{error:?}");
+    for url in [
+        "mongodb://admin:clave%12,mongo@127.0.0.1:27043/",
+        "mongodb://admin:clave%2512%2Cmongo@127.0.0.1:27043/?authSource=admin",
+    ] {
+        let mut profile = Profile::new(&MongoModule);
+        profile.config.insert("mode".into(), "url".into());
+        let secrets = HashMap::from([("url".to_owned(), Secret::new(url))]);
+        let target = Target::new(&profile, &secrets).unwrap();
+        assert!(target.probe().await.is_ok(), "{url}");
+    }
 }
 
 /// The official driver refuses servers older than 4.4; the vendored one is patched (see

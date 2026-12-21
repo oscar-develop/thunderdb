@@ -8,6 +8,11 @@ wire version 6 (MongoDB 3.6) in `src/sdam/description/server.rs`, where the patc
 `ThunderDB:` comment. The driver still speaks the same protocol (OP_MSG, available since 3.6); the
 tests in `crates/mongo` open a MongoDB 4.0 server to check that it works.
 
+Second change, in `src/client/auth/scram.rs` (also marked `ThunderDB:`): servers before 4.4 ignore
+`skipEmptyExchange` and only finish a SCRAM login after one more `saslContinue` with an empty
+payload. The driver gave up with "expected SCRAM authentication to have completed"; now it sends
+that round. A MongoDB 4.0 with a password is in `dev/compose.yaml` for the tests.
+
 To update the driver: copy the new version from the cargo registry over `vendor/mongodb`, delete
-`Cargo.lock` and `Cargo.toml.orig`, apply the same change again and update the version here and in
+`Cargo.lock` and `Cargo.toml.orig`, apply the same changes again and update the version here and in
 the root `Cargo.toml`.

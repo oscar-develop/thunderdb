@@ -70,6 +70,8 @@ pub struct Shell {
     active_module: Option<usize>,
     /// "New connection" from "All": first asks which kind.
     choosing_module: bool,
+    /// The list of keyboard shortcuts is open.
+    shortcuts_open: bool,
     /// `None` until the disk is read.
     profiles: Option<Vec<Profile>>,
     settings: Settings,
@@ -127,6 +129,7 @@ impl Shell {
             modules: registry::modules(gallery),
             active_module: None,
             choosing_module: false,
+            shortcuts_open: false,
             profiles: None,
             settings,
             prefs: Preferences::default(),
@@ -536,6 +539,11 @@ impl Shell {
         if self.prefs.open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.prefs.open = false;
         }
+        if ctx.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::F1) || i.consume_key(Modifiers::COMMAND, Key::Slash)
+        }) {
+            self.shortcuts_open = !self.shortcuts_open;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12)) {
             self.perf.visible = !self.perf.visible;
             self.perf.continuous = false;
@@ -543,7 +551,8 @@ impl Shell {
         let modal_open = self.form.is_some()
             || self.confirm.is_some()
             || self.update.is_some()
-            || self.choosing_module;
+            || self.choosing_module
+            || self.shortcuts_open;
         if modal_open || self.tabs.is_empty() {
             return;
         }
@@ -624,6 +633,9 @@ impl Shell {
                     }
                     if icon_button(ui, &icons::GITHUB, tr(i18n::OPEN_GITHUB)).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(update::REPO_URL));
+                    }
+                    if icon_button(ui, &icons::KEYBOARD, tr(i18n::SHORTCUTS)).clicked() {
+                        self.shortcuts_open = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
@@ -907,6 +919,35 @@ impl Shell {
         });
     }
 
+    fn shortcuts_dialog(&mut self, ctx: &Context) {
+        let mut close = false;
+        let modal = dialog(ctx, "shortcuts").show(ctx, |ui| {
+            ui.set_width(500.0);
+            ui.heading(tr(i18n::SHORTCUTS));
+            ui.add_space(8.0);
+            egui::Grid::new("shortcut-grid")
+                .num_columns(2)
+                .spacing([24.0, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for (keys, what) in SHORTCUTS {
+                        ui.label(RichText::new(*keys).monospace());
+                        ui.label(tr(*what));
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(10.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button(tr(i18n::CLOSE)).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || modal.should_close() {
+            self.shortcuts_open = false;
+        }
+    }
+
     fn dialogs(&mut self, ctx: &Context) {
         self.module_picker(ctx);
         if let Some(action) = self.form.as_mut().and_then(|f| f.show(ctx)) {
@@ -935,6 +976,9 @@ impl Shell {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
+        }
+        if self.shortcuts_open {
+            self.shortcuts_dialog(ctx);
         }
         if self.form.is_none() && self.confirm.is_none() {
             self.update_dialog(ctx);
@@ -1148,6 +1192,23 @@ fn profile_row(
     }
     (response, action)
 }
+
+/// The keyboard shortcuts, as the list shows them.
+const SHORTCUTS: &[(&str, thunderdb_core::Text)] = &[
+    ("Ctrl+Enter", i18n::SHORTCUT_RUN),
+    ("Ctrl+Shift+Enter", i18n::SHORTCUT_RUN_ALL),
+    ("Ctrl+Space", i18n::SHORTCUT_SUGGEST),
+    ("Ctrl+E", i18n::SHORTCUT_EXPLAIN),
+    ("Ctrl+Shift+F", i18n::SHORTCUT_FORMAT),
+    ("Ctrl+S", i18n::SHORTCUT_SAVE_VALUE),
+    ("Enter", i18n::SHORTCUT_ENTER),
+    ("Esc", i18n::SHORTCUT_ESCAPE),
+    ("Ctrl+Tab / Ctrl+Shift+Tab", i18n::SHORTCUT_TABS),
+    ("Ctrl+W", i18n::SHORTCUT_CLOSE_TAB),
+    ("Ctrl+,", i18n::SHORTCUT_SETTINGS),
+    ("F1 / Ctrl+/", i18n::SHORTCUT_HELP),
+    ("F12", i18n::SHORTCUT_PERF),
+];
 
 #[cfg(test)]
 mod tests {

@@ -209,6 +209,24 @@ pub fn paint(painter: &Painter, rect: Rect, icon: &Icon, color: Color32) {
     }
 }
 
+/// A keyboard: the shortcuts.
+pub const KEYBOARD: Icon = Icon {
+    strokes: &[
+        &[
+            (2.5, 6.0),
+            (21.5, 6.0),
+            (21.5, 18.0),
+            (2.5, 18.0),
+            (2.5, 6.0),
+        ],
+        &[(6.0, 10.0), (7.0, 10.0)],
+        &[(10.0, 10.0), (11.0, 10.0)],
+        &[(14.0, 10.0), (15.0, 10.0)],
+        &[(17.5, 10.0), (18.5, 10.0)],
+        &[(7.0, 14.5), (17.0, 14.5)],
+    ],
+};
+
 /// Square button with an icon. `label` is the accessible name and the tooltip.
 pub fn icon_button(ui: &mut Ui, icon: &Icon, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());

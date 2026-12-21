@@ -175,6 +175,7 @@ fn main() -> anyhow::Result<()> {
                 screenshot: args
                     .screenshot
                     .map(|path| devtools::Screenshot::new(path, args.steps)),
+                title_bar: theme::TitleBar::default(),
             }))
         }),
     )
@@ -186,11 +187,13 @@ struct ThunderApp {
     /// Consumed on the first frame, to record the startup time.
     started: Option<Instant>,
     screenshot: Option<devtools::Screenshot>,
+    title_bar: theme::TitleBar,
 }
 
 impl eframe::App for ThunderApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.shell.logic(ctx);
+        self.title_bar.sync(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

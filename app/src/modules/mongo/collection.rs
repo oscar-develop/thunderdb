@@ -1288,6 +1288,7 @@ impl CollectionTab {
                 if ui
                     .add_enabled(!busy, theme::primary_button(ui, tr(i18n::SAVE)))
                     .clicked()
+                    || (!busy && theme::enter_submits(ui))
                 {
                     answer = Some(true);
                 }

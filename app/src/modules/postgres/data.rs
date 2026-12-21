@@ -1513,7 +1513,9 @@ impl DataTab {
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.add(theme::primary_button(ui, tr(i18n::SAVE))).clicked() {
+                if ui.add(theme::primary_button(ui, tr(i18n::SAVE))).clicked()
+                    || theme::enter_submits(ui)
+                {
                     answer = Some(true);
                 }
                 if ui.button(tr(i18n::CANCEL)).clicked() {

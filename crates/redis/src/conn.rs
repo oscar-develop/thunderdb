@@ -80,8 +80,8 @@ impl Target {
         let invalid = |e: RedisError| UiError::new(BAD_CONFIG, e);
 
         let info = if profile.str("mode") == "url" {
-            secret("url")
-                .trim()
+            thunderdb_core::url::encode_userinfo(secret("url").trim())
+                .as_str()
                 .into_connection_info()
                 .map_err(invalid)?
         } else {

@@ -71,6 +71,14 @@ services:
     command: mongod --bind_ip_all --quiet
     tmpfs: [/data/db]
     ports: ["127.0.0.1:27042:27017"]
+  # A MongoDB 4.0 with a user whose password has `%` and `,`: servers before 4.4 need one more
+  # SCRAM round (see vendor/PATCHES.md).
+  mongo-antiguo-auth:
+    image: mongo:4.0
+    environment: { MONGO_INITDB_ROOT_USERNAME: admin, MONGO_INITDB_ROOT_PASSWORD: "clave%12,mongo" }
+    command: mongod --bind_ip_all --quiet
+    tmpfs: [/data/db]
+    ports: ["127.0.0.1:27043:27017"]
 configs:
   # "invitado" logs in without a password: to try the interface by hand without touching the keyring.
   acceso:

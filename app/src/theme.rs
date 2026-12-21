@@ -189,3 +189,35 @@ pub fn dialog(ctx: &egui::Context, name: &'static str) -> egui::Modal {
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(Margin::same(20));
     egui::Modal::new(egui::Id::unique(name)).frame(frame)
 }
+
+/// Whether Enter sends the dialog this frame: it ended a one-line field (which lets the focus go)
+/// or nothing had the focus. Ctrl+Enter always, also from a multi-line field.
+pub fn enter_submits(ui: &egui::Ui) -> bool {
+    let free = ui.memory(|m| m.focused().is_none());
+    ui.input(|i| i.key_pressed(egui::Key::Enter) && (i.modifiers.command || free))
+}
+
+/// Keeps the colour of the native title bar in step with the theme.
+///
+/// egui already tells the window when the theme changes, but at startup it does so before the
+/// window is shown and Windows keeps painting the title bar dark until the focus moves. So the
+/// theme is told again once the window has the focus, which repaints it.
+#[derive(Default)]
+pub struct TitleBar {
+    sent: Option<egui::SystemTheme>,
+}
+
+impl TitleBar {
+    pub fn sync(&mut self, ctx: &egui::Context) {
+        let wanted = match ctx.options(|o| o.theme_preference) {
+            egui::ThemePreference::Dark => egui::SystemTheme::Dark,
+            egui::ThemePreference::Light => egui::SystemTheme::Light,
+            egui::ThemePreference::System => egui::SystemTheme::SystemDefault,
+        };
+        let focused = ctx.input(|i| i.viewport().focused == Some(true));
+        if focused && self.sent != Some(wanted) {
+            self.sent = Some(wanted);
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(wanted));
+        }
+    }
+}
