@@ -201,7 +201,17 @@ impl ValueViewer {
                 chosen.head = (row, col_at(pos.x, origin, char_w, &shown(row).0));
             }
         }
-        if response.clicked() {
+        // A click (inside, or elsewhere but not in a menu) or Esc forgets the text chosen.
+        let pressed_outside = ui.input(|i| {
+            i.pointer.primary_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !out.viewport.rect.contains(pos))
+        });
+        if response.clicked()
+            || (pressed_outside && !eframe::egui::Popup::is_any_open(ui.ctx()))
+            || (response.has_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Escape)))
+        {
             self.chosen = None;
         }
         if response.secondary_clicked() {
