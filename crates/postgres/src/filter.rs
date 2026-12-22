@@ -6,6 +6,7 @@
 //! condition that is not complete (a comparison without a value) is left out.
 
 use serde::{Deserialize, Serialize};
+use thunderdb_core::search::{fold, marked};
 
 use crate::edit::TableMeta;
 use crate::sql::{quote_ident, quote_literal};
@@ -322,17 +323,43 @@ pub fn search_columns(meta: &TableMeta) -> Vec<usize> {
         .collect()
 }
 
-/// Quick search: some text column contains the text, without caring about case. Empty if there's
-/// nothing to search or no text column.
+/// A regular expression that matches the text with any capitals and accents. The letters with
+/// accents go as escapes: a database whose encoding lacks one would refuse the whole query.
+fn any_accent(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let folded = fold(c.encode_utf8(&mut [0; 4]));
+        let plain = folded.chars().next().unwrap_or(c);
+        let set: String = marked(plain)
+            .filter(|c| *c <= '\u{ff}')
+            .map(|c| format!("\\u{:04x}", u32::from(c)))
+            .collect();
+        if set.is_empty() {
+            if r"\^$.|?*+()[]{}".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        } else if c.is_ascii() {
+            out.push_str(&format!("[{plain}{set}]"));
+        } else {
+            // As written too: without an encoding (`SQL_ASCII`) it is not a single letter.
+            out.push_str(&format!("(?:[{plain}{set}]|{c})"));
+        }
+    }
+    out
+}
+
+/// Quick search: some text column contains the text, without caring about case or accents. Empty if
+/// there's nothing to search or no text column.
 pub fn search_sql(meta: &TableMeta, text: &str) -> String {
     let text = text.trim();
     if text.is_empty() {
         return String::new();
     }
-    let pattern = quote_literal(&format!("%{}%", like_escape(text)));
+    let pattern = quote_literal(&any_accent(text));
     let parts: Vec<String> = search_columns(meta)
         .into_iter()
-        .map(|c| format!("{} ILIKE {pattern}", quote_ident(&meta.columns[c].name)))
+        .map(|c| format!("{} ~* {pattern}", quote_ident(&meta.columns[c].name)))
         .collect();
     match parts.len() {
         0 => String::new(),
@@ -645,8 +672,10 @@ mod tests {
         assert_eq!(search_columns(&m), vec![1, 2, 8]);
         assert_eq!(
             search_sql(&m, " 50%_ "),
-            r#"("Nombre Completo" ILIKE E'%50\\%\\_%' OR nota ILIKE E'%50\\%\\_%' OR "order" ILIKE E'%50\\%\\_%')"#
+            r#"("Nombre Completo" ~* '50%_' OR nota ~* '50%_' OR "order" ~* '50%_')"#
         );
+        assert_eq!(any_accent("y.b"), r"[y\u00fd\u00dd\u00ff]\.b");
+        assert_eq!(any_accent("Ý"), r"(?:[y\u00fd\u00dd\u00ff]|Ý)");
         assert_eq!(search_sql(&m, "  "), "");
         let numbers = TableMeta {
             columns: vec![m.columns[0].clone()],

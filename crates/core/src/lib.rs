@@ -10,6 +10,7 @@ pub mod layout;
 pub mod link;
 pub mod module;
 pub mod profile;
+pub mod search;
 pub mod secrets;
 pub mod settings;
 pub mod storage;

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use redis::{Cmd, Pipeline, Value, cmd};
+use thunderdb_core::search::{fold, marked};
 use thunderdb_core::value::ValueDoc;
 use thunderdb_core::{Text, UiError};
 
@@ -175,6 +176,7 @@ pub(crate) async fn more(
     loaded: u64,
 ) -> Result<Page, Fault> {
     let pattern = pattern(filter);
+    let wanted = (!filter.is_empty() && !is_glob(filter)).then(|| fold(filter));
     let start = Instant::now();
     let mut items = Vec::new();
     loop {
@@ -183,7 +185,12 @@ pub(crate) async fn more(
         let done = match &mut next.at {
             At::Cursor(cursor) => {
                 let (after, values) = scan_reply(reply).ok_or_else(|| unexpected("SCAN"))?;
-                collect(&next.kind, values, &mut items);
+                let mut found = Vec::new();
+                collect(&next.kind, values, &mut found);
+                if let Some(wanted) = &wanted {
+                    found.retain(|item| contains(&next.kind, item, wanted));
+                }
+                items.append(&mut found);
                 *cursor = after;
                 cursor == b"0"
             }
@@ -276,13 +283,37 @@ fn short_score(score: &[u8]) -> Option<String> {
     (short.len() < score.len()).then_some(short)
 }
 
-/// Without wildcards it matches anywhere in the name.
+/// What the server is asked for. Without wildcards the text can be anywhere in the name, with any
+/// capitals and accents: the server only looks for its longest part whose letters have no
+/// accents, and `contains` checks the rest here. A pattern with a wildcard for each letter that
+/// may have one would be very slow for the server on long values.
 fn pattern(filter: &str) -> String {
     if filter.is_empty() || is_glob(filter) {
-        filter.to_owned()
-    } else {
-        format!("*{filter}*")
+        return filter.to_owned();
     }
+    let folded = fold(filter);
+    let part = folded
+        .split(|c: char| !c.is_ascii() || marked(c).next().is_some())
+        .max_by_key(|part| part.len())
+        .unwrap_or_default();
+    if part.is_empty() {
+        return String::new();
+    }
+    let any_case = |c: char| match c.to_ascii_uppercase() {
+        upper if upper == c => c.to_string(),
+        upper => format!("[{c}{upper}]"),
+    };
+    format!("*{}*", part.chars().map(any_case).collect::<String>())
+}
+
+/// Whether the name of the item (the field of a hash, or the member itself) has the text, already
+/// folded.
+fn contains(kind: &KeyType, item: &Item, folded: &str) -> bool {
+    let name = match kind {
+        KeyType::Hash => &item.name,
+        _ => &item.value,
+    };
+    fold(&String::from_utf8_lossy(name)).contains(folded)
 }
 
 fn page_size(head: &Head) -> u64 {
@@ -400,6 +431,14 @@ impl Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_looks_for_a_part_of_the_text() {
+        assert_eq!(pattern("us*"), "us*");
+        assert_eq!(pattern("Campo:4"), "*:4*");
+        assert_eq!(pattern("x-42"), "*[xX]-42*");
+        assert_eq!(pattern("ñu"), "");
+    }
 
     #[test]
     fn previous_stream_ids() {

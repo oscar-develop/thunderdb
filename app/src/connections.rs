@@ -8,6 +8,7 @@ use eframe::egui::{
     RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 use thunderdb_core::module::Icon;
+use thunderdb_core::search::fold;
 use thunderdb_core::{Profile, ProfileId};
 
 use crate::i18n::{self, tr};
@@ -202,15 +203,15 @@ impl ConnectionList {
         controls::search_field(ui, &mut self.filter, hint, width);
         ui.add_space(4.0);
 
-        let needle = self.filter.trim().to_lowercase();
+        let needle = fold(self.filter.trim());
         let shown: Vec<&Profile> = all
             .iter()
             .copied()
             .filter(|p| {
                 needle.is_empty()
-                    || p.name.to_lowercase().contains(&needle)
-                    || p.folder.to_lowercase().contains(&needle)
-                    || info(p).summary.to_lowercase().contains(&needle)
+                    || fold(&p.name).contains(&needle)
+                    || fold(&p.folder).contains(&needle)
+                    || fold(&info(p).summary).contains(&needle)
             })
             .collect();
         let groups = groups(&shown);

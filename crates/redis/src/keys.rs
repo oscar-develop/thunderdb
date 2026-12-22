@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
+use thunderdb_core::search::fold;
 
 /// Keys per block. Full blocks are shared; only the half-full one is copied.
 const BLOCK: usize = 4096;
@@ -374,7 +375,7 @@ impl Index {
         if text == self.filter.text {
             return;
         }
-        let pattern = Pattern::parse(&text, CaseMatching::Smart, Normalization::Smart);
+        let pattern = Pattern::parse(&fold(&text), CaseMatching::Ignore, Normalization::Smart);
         self.filter = Filter {
             pattern: (!pattern.atoms.is_empty()).then_some(pattern),
             text,
@@ -733,6 +734,16 @@ mod tests {
         let mut i = Index::new("");
         add(&mut i, &["a:b"]);
         assert_eq!(shown(&build(&mut i)), ["a:b"]);
+    }
+
+    #[test]
+    fn the_filter_ignores_capitals_and_accents() {
+        let mut i = Index::new(":");
+        add(&mut i, &["Logística:1", "logistica:2", "other"]);
+        for text in ["logistica", "LOGÍSTICA", "Logistica"] {
+            i.set_filter(text.into());
+            assert_eq!(build(&mut i).matched, 2, "{text}");
+        }
     }
 
     #[test]

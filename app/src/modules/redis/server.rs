@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     Button, Frame, Id, Margin, Panel, ProgressBar, RichText, ScrollArea, Sense, Ui,
 };
+use thunderdb_core::search::fold;
 use thunderdb_core::{Text, UiError};
 use thunderdb_redis::info::Report;
 use thunderdb_redis::memory::{Group, MemoryReport, SlowEntry};
@@ -367,11 +368,11 @@ impl ServerView {
         {
             column.title = tr(title).to_owned();
         }
-        let wanted = self.filter.trim().to_lowercase();
+        let wanted = fold(self.filter.trim());
         let sections = self.report.sections.iter();
         let rows = sections
             .flat_map(|s| s.fields.iter().map(|(n, v)| [s.name.as_str(), n, v]))
-            .filter(|row| row.iter().any(|t| t.to_lowercase().contains(&wanted)))
+            .filter(|row| row.iter().any(|t| fold(t).contains(&wanted)))
             .collect();
         let id = Id::unique(("redis-info", ui.scope_id()));
         self.table

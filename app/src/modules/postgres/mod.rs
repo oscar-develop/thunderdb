@@ -1005,6 +1005,16 @@ mod tests {
         searched(&mut h, "o'n", 1);
         assert_eq!(data(h.state()).cell(0, 0).as_deref(), Some("O'Neil"));
 
+        // Nor to accents, written or stored.
+        for text in ["o'nEÍl", "Ó'neil"] {
+            h.get_by_label(tr(i18n::CLEAR_SEARCH)).click();
+            h.run_steps(2);
+            let search = h.get_by_label(tr(i18n::SEARCH_TEXT_HINT));
+            search.focus();
+            search.type_text(text);
+            searched(&mut h, text, 1);
+        }
+
         // `_` is not a wildcard.
         h.get_by_label(tr(i18n::CLEAR_SEARCH)).click();
         h.run_steps(2);

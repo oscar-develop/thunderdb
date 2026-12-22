@@ -703,6 +703,19 @@ async fn every_type_can_be_created_edited_and_deleted() {
         assert_eq!((head.len, texts(&page)), (1, vec!["b=3".into()]));
         assert!(page.next.is_none());
 
+        // The filter ignores capitals and accents, also when the server can't look for any part.
+        assert!(
+            c.edit("h", field("Logística", None, Some("5")))
+                .await
+                .is_ok()
+        );
+        assert!(c.edit("h", field("lost", None, Some("5"))).await.is_ok());
+        for text in ["logis", "LOGÍ", "Ó", "logística"] {
+            let found = texts(&c.items("h", text).await.1);
+            let wanted = if text == "Ó" { 2 } else { 1 };
+            assert_eq!(found.len(), wanted, "{text}: {found:?}");
+        }
+
         // List, with repeated values: the one at that position is deleted and not another equal one.
         let push = |value: &str, front| Change::Push {
             value: b(value),
