@@ -39,7 +39,7 @@ body:
     id: install
     attributes:
       label: How you installed it
-      options: [Installer, MSI, Portable ZIP, Built from source]
+      options: [Windows installer, Windows MSI, Windows portable ZIP, Linux AppImage, Linux .deb, Linux .tar.gz, macOS .dmg, Built from source]
   - type: textarea
     id: log
     attributes:

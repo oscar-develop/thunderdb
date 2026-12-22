@@ -21,14 +21,14 @@
 
 <p align="center">
   <a href="https://github.com/oscar-develop/thunderdb/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/oscar-develop/thunderdb?label=download&labelColor=232326&color=FFC107"></a>
-  <img alt="Windows 10 and 11, x64 and ARM64" src="https://img.shields.io/badge/Windows-x64_%7C_ARM64-3d3d44?labelColor=232326">
+  <img alt="Windows, Linux and macOS, x64 and ARM64" src="https://img.shields.io/badge/Windows_%7C_Linux_%7C_macOS-x64_%7C_ARM64-3d3d44?labelColor=232326">
   <a href="https://github.com/oscar-develop/thunderdb/releases/latest"><img alt="Every release is scanned on VirusTotal: the reports are linked at the end of its notes" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
   <a href="#license"><img alt="MIT or Apache-2.0 license" src="https://img.shields.io/badge/license-MIT_or_Apache--2.0-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-Setup-x64.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download_for_Windows-FFC107?style=for-the-badge&logo=windows11&logoColor=black"></a>
-  <a href="#download"><img alt="MSI, portable and ARM64" src="https://img.shields.io/badge/MSI_%C2%B7_Portable_%C2%B7_ARM64-232326?style=for-the-badge"></a>
+  <a href="#download"><img alt="Linux, macOS and the other Windows formats" src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_More-232326?style=for-the-badge"></a>
   <br>
   <a href="https://thundercode.es/thunderdb"><img alt="Website" src="https://img.shields.io/badge/thundercode.es%2Fthunderdb-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
   <br>
@@ -206,8 +206,25 @@ installer, checks it against the release's SHA-256, then closes ThunderDB, updat
 portable ZIP open the download page instead. Nothing is downloaded until you ask, and you can turn the startup check off
 in Settings.
 
-**macOS and Linux.** ThunderDB builds and passes its tests on both in CI, but they are not tested by hand yet and there are
-no downloads for them. You can [build it from source](#build-from-source).
+**Linux** (x64 and ARM64, any distribution with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36…):
+
+| | x64 | ARM64 |
+|---|---|---|
+| AppImage, one file for any distribution | [ThunderDB-linux-x64.AppImage](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-x64.AppImage) | [ThunderDB-linux-arm64.AppImage](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-arm64.AppImage) |
+| .deb, for Debian, Ubuntu and Mint | [ThunderDB-linux-x64.deb](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-x64.deb) | [ThunderDB-linux-arm64.deb](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-arm64.deb) |
+| .tar.gz, just the executable | [ThunderDB-linux-x64.tar.gz](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-x64.tar.gz) | [ThunderDB-linux-arm64.tar.gz](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-linux-arm64.tar.gz) |
+
+Make the AppImage executable (file properties, or `chmod +x`) and open it; install the .deb with your software center or
+`sudo apt install ./ThunderDB-linux-x64.deb`. Saving passwords needs a secret service (GNOME Keyring, KWallet) and the file
+dialogs need `xdg-desktop-portal`; GNOME and KDE bring both.
+
+**macOS** 11 or newer, Apple Silicon and Intel: [ThunderDB-macos-universal.dmg](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-macos-universal.dmg). Drag ThunderDB to Applications.
+It is not notarized by Apple yet, so the first time macOS refuses to open it: go to **System Settings › Privacy & Security**
+and choose **Open Anyway**.
+
+The Linux and macOS versions pass the same automated tests as the Windows one but have had much less use: please
+[report](https://github.com/oscar-develop/thunderdb/issues/new/choose) anything odd. On both, new versions are announced and the
+download page is opened; only the Windows installer updates itself.
 
 ## Build from source
 
