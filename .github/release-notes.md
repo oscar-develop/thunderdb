@@ -21,9 +21,12 @@
 | **.deb** (Debian, Ubuntu, Mint) | [ThunderDB-linux-x64.deb](https://github.com/oscar-develop/thunderdb/releases/download/v{{VERSION}}/ThunderDB-linux-x64.deb) | [ThunderDB-linux-arm64.deb](https://github.com/oscar-develop/thunderdb/releases/download/v{{VERSION}}/ThunderDB-linux-arm64.deb) |
 | **.tar.gz** | [ThunderDB-linux-x64.tar.gz](https://github.com/oscar-develop/thunderdb/releases/download/v{{VERSION}}/ThunderDB-linux-x64.tar.gz) | [ThunderDB-linux-arm64.tar.gz](https://github.com/oscar-develop/thunderdb/releases/download/v{{VERSION}}/ThunderDB-linux-arm64.tar.gz) |
 
-| macOS 11 or newer | Apple Silicon and Intel |
+| macOS 11 or newer (beta) | Apple Silicon and Intel |
 |---|---|
 | **Disk image** | [ThunderDB-macos-universal.dmg](https://github.com/oscar-develop/thunderdb/releases/download/v{{VERSION}}/ThunderDB-macos-universal.dmg) |
+
+> [!IMPORTANT]
+> **The macOS version is in testing**: it is built automatically and has not been tried by hand on a Mac yet. If something fails, please [open an issue](https://github.com/oscar-develop/thunderdb/issues/new/choose).
 
 > [!NOTE]
 > ThunderDB is not code-signed yet, so SmartScreen may warn on the first run: choose **More info → Run anyway**.

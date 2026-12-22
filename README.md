@@ -218,11 +218,12 @@ Make the AppImage executable (file properties, or `chmod +x`) and open it; insta
 `sudo apt install ./ThunderDB-linux-x64.deb`. Saving passwords needs a secret service (GNOME Keyring, KWallet) and the file
 dialogs need `xdg-desktop-portal`; GNOME and KDE bring both.
 
-**macOS** 11 or newer, Apple Silicon and Intel: [ThunderDB-macos-universal.dmg](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-macos-universal.dmg). Drag ThunderDB to Applications.
+**macOS (beta)** 11 or newer, Apple Silicon and Intel: [ThunderDB-macos-universal.dmg](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-macos-universal.dmg). Drag ThunderDB to Applications.
 It is not notarized by Apple yet, so the first time macOS refuses to open it: go to **System Settings › Privacy & Security**
 and choose **Open Anyway**.
 
-The Linux and macOS versions pass the same automated tests as the Windows one but have had much less use: please
+The macOS version is in testing: GitHub builds it, but nobody has tried it by hand on a Mac yet. The Linux version has had
+much less use than the Windows one, and its ARM64 build has not been tried on a real machine. Please
 [report](https://github.com/oscar-develop/thunderdb/issues/new/choose) anything odd. On both, new versions are announced and the
 download page is opened; only the Windows installer updates itself.
 
