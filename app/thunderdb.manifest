@@ -2,7 +2,7 @@
 <!-- Windows manifest: supported Windows versions, per-monitor DPI, long paths, UTF-8
      and no administrator rights. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Thundercode.ThunderDB" version="1.6.0.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="Thundercode.ThunderDB" version="1.6.1.0" processorArchitecture="*"/>
   <description>ThunderDB</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
