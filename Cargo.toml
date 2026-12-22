@@ -5,7 +5,7 @@ members = ["crates/core", "crates/redis", "crates/postgres", "crates/mongo", "ap
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.6.2"
+version = "1.6.3"
 edition = "2024"
 rust-version = "1.96"
 publish = false
