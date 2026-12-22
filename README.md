@@ -168,6 +168,8 @@ their own group at the top, keep the rest in folders that collapse one by one or
 in any order or in another folder. Choose several with their box, Ctrl+Click or Shift+Click to open, move or delete them
 together.
 
+**Help inside.** The question mark in the status bar opens a section that explains every feature, with a search.
+
 **Safe by default**
 
 - **Read-only connections** for all three: an allow-list of commands, checked twice (the buttons disappear and the

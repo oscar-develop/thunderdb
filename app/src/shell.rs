@@ -642,6 +642,9 @@ impl Shell {
                     if icon_button(ui, &icons::GITHUB, tr(i18n::OPEN_GITHUB)).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(update::REPO_URL));
                     }
+                    if icon_button(ui, &icons::HELP, tr(i18n::HELP)).clicked() {
+                        self.prefs.show_section(Section::Help);
+                    }
                     if icon_button(ui, &icons::KEYBOARD, tr(i18n::SHORTCUTS)).clicked() {
                         self.shortcuts_open = true;
                     }
@@ -920,6 +923,10 @@ impl Shell {
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(tr(i18n::CLOSE)).clicked() {
+                    close = true;
+                }
+                if ui.button(tr(i18n::HELP)).clicked() {
+                    self.prefs.show_section(Section::Help);
                     close = true;
                 }
             });
@@ -1745,5 +1752,15 @@ mod tests {
             h.get_by_label(scene).click();
             h.run_steps(4);
         }
+    }
+
+    #[test]
+    fn the_help_is_one_click_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), &Arc::default());
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::HELP)).click();
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::HELP_INTRO));
     }
 }

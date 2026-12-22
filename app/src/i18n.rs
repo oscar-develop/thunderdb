@@ -78,6 +78,9 @@ texts! {
     FOLDER = "Carpeta", "Carpeta", "Folder";
     FOLDER_RENAME = "Cambiar el nombre de la carpeta…", "Canvia el nom de la carpeta…", "Rename folder…";
     FOLD_ALL = "Plegar todas las carpetas", "Plega totes les carpetes", "Collapse all folders";
+    HELP = "Ayuda", "Ajuda", "Help";
+    HELP_INTRO = "Qué hace cada parte de la aplicación. Pulsa un tema para abrirlo.", "Què fa cada part de l'aplicació. Prem un tema per obrir-lo.", "What each part of the application does. Click a topic to open it.";
+    HELP_SEARCH = "Buscar en la ayuda", "Cerca a l'ajuda", "Search the help";
     MOVE_TO_FOLDER = "Mover a carpeta…", "Mou a una carpeta…", "Move to folder…";
     NO_FOLDER = "Sin carpeta", "Sense carpeta", "No folder";
     OPEN_ALL = "Abrir todas", "Obre-les totes", "Open all";

@@ -3,6 +3,7 @@
 
 mod connections;
 mod devtools;
+mod help;
 mod i18n;
 mod modules;
 mod perf;

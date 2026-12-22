@@ -13,6 +13,7 @@ use thunderdb_core::Lang;
 use thunderdb_core::settings::{Settings, ThemeChoice};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+use crate::help::Help;
 use crate::i18n::{self, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, Palette, palette, primary_button};
@@ -27,6 +28,7 @@ const NAV: f32 = 190.0;
 pub enum Section {
     General,
     Appearance,
+    Help,
     About,
 }
 
@@ -45,6 +47,7 @@ enum Updates {
 pub struct Preferences {
     pub open: bool,
     section: Section,
+    help: Help,
     updates: Updates,
     progress: Arc<Progress>,
     install: Install,
@@ -55,6 +58,7 @@ impl Default for Preferences {
         Self {
             open: false,
             section: Section::General,
+            help: Help::default(),
             updates: Updates::Idle,
             progress: Arc::default(),
             install: Install::detect(),
@@ -186,6 +190,7 @@ impl Preferences {
                                 match self.section {
                                     Section::General => general(ui, settings),
                                     Section::Appearance => appearance(ui, settings),
+                                    Section::Help => self.help.ui(ui),
                                     Section::About => self.about(ui, logo, cx, close_app),
                                 }
                             });
@@ -199,6 +204,7 @@ impl Preferences {
         for (section, icon, name) in [
             (Section::General, &icons::SLIDERS, i18n::GENERAL),
             (Section::Appearance, &icons::SUN, i18n::APPEARANCE),
+            (Section::Help, &icons::HELP, i18n::HELP),
             (Section::About, &icons::INFO, i18n::ABOUT),
         ] {
             if controls::nav_item(ui, icon, tr(name), self.section == section).clicked() {
