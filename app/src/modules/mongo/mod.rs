@@ -31,6 +31,7 @@ const DOC_VIEW: &str = "mongo.docs";
 use crate::i18n::{self, tr};
 use crate::registry::{AppCx, ConnStatus, ConnectionView, ModuleUi, Probe, spawn_probe};
 use crate::theme::{Palette, palette, primary_button};
+use crate::widgets::controls;
 use crate::widgets::icons;
 use crate::widgets::list::ListState;
 use crate::widgets::tabs::{Tab, TabEvent, move_tab, tabs};
@@ -361,13 +362,12 @@ impl MongoView {
             .frame(Frame::new().inner_margin(margin))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr(i18n::EXPLORER)).strong());
+                    ui.label(RichText::new(tr(i18n::EXPLORER)).font(crate::theme::semibold(13.5)));
                     if self.tree.is_loading() {
                         ui.add(Spinner::new().size(12.0));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button(tr(i18n::REFRESH))
+                        if icons::icon_button(ui, &icons::REFRESH, tr(i18n::REFRESH))
                             .on_hover_text(tr(i18n::REFRESH_HELP))
                             .clicked()
                         {
@@ -378,8 +378,7 @@ impl MongoView {
                             .as_ref()
                             .and_then(|i| i.database().map(str::to_owned))
                             .unwrap_or_else(|| self.home.clone());
-                        if ui
-                            .small_button(tr(i18n::MG_CONSOLE))
+                        if icons::icon_button(ui, &icons::TERMINAL, tr(i18n::MG_CONSOLE))
                             .on_hover_text(tr(i18n::MG_CONSOLE_HELP))
                             .clicked()
                         {
@@ -463,10 +462,10 @@ impl MongoView {
             .frame(Frame::new().inner_margin(Margin::symmetric(10, 6)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(info.to_string()).strong());
+                    ui.label(RichText::new(info.to_string()).font(crate::theme::semibold(13.5)));
                     ui.label(RichText::new(&info.topology).color(p.muted));
                     if self.read_only {
-                        ui.label(RichText::new(tr(i18n::READ_ONLY)).color(p.accent_ink));
+                        controls::pill(ui, tr(i18n::READ_ONLY), p.accent_ink);
                     }
                 });
             });
@@ -561,10 +560,7 @@ impl MongoView {
                 }
             }
             None => {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.35);
-                    ui.weak(tr(i18n::MG_NO_TABS));
-                });
+                controls::empty_state(ui, &icons::DATABASE, tr(i18n::MG_NO_TABS), "");
             }
         }
         self.link = Some(link);
@@ -807,6 +803,7 @@ mod tests {
             .with_size(vec2(1280.0, 900.0))
             .build_ui_state(
                 |ui, v: &mut MongoView| {
+                    crate::theme::install(ui.ctx());
                     while v.poll(Duration::from_millis(5)) {}
                     ConnectionView::ui(v, ui);
                 },
@@ -938,6 +935,7 @@ mod tests {
             .with_size(vec2(1400.0, 900.0))
             .build_ui_state(
                 |ui, v: &mut MongoView| {
+                    crate::theme::install(ui.ctx());
                     while v.poll(Duration::from_millis(5)) {}
                     ConnectionView::ui(v, ui);
                 },

@@ -12,6 +12,8 @@ use thunderdb_postgres::tree::{LoadState, Request, SchemaTree, Ticket};
 
 use crate::i18n::{self, number, tr};
 use crate::theme::{Palette, palette};
+use crate::widgets::controls;
+use crate::widgets::icons;
 use crate::widgets::list::ListState;
 use crate::widgets::tree_view::{TreeEvent, TreeRow, TreeSource, tree_view};
 use crate::widgets::value_view::size_label;
@@ -126,13 +128,12 @@ impl Explorer {
             .show(ui, |ui| {
                 // If it doesn't all fit on one line, the buttons move to the next one.
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(tr(i18n::EXPLORER)).strong());
+                    ui.label(RichText::new(tr(i18n::EXPLORER)).font(crate::theme::semibold(13.5)));
                     if self.tree.is_loading() {
                         ui.add(Spinner::new().size(12.0));
                     }
                     {
-                        let refresh = ui
-                            .small_button(tr(i18n::REFRESH))
+                        let refresh = icons::icon_button(ui, &icons::REFRESH, tr(i18n::REFRESH))
                             .on_hover_text(tr(i18n::REFRESH_HELP));
                         if refresh.clicked() {
                             let request = self.tree.refresh(self.list.selected);
@@ -150,7 +151,7 @@ impl Explorer {
                         if ui
                             .add_enabled(
                                 data.is_some(),
-                                eframe::egui::Button::new(tr(i18n::VIEW_DATA)).small(),
+                                controls::small_button(tr(i18n::VIEW_DATA)),
                             )
                             .on_hover_text(tr(i18n::VIEW_DATA_HELP))
                             .clicked()
@@ -159,7 +160,7 @@ impl Explorer {
                         }
                         let ddl = selected.and_then(|i| i.ddl.clone());
                         if ui
-                            .add_enabled(ddl.is_some(), eframe::egui::Button::new("DDL").small())
+                            .add_enabled(ddl.is_some(), controls::small_button("DDL"))
                             .on_hover_text(tr(i18n::PG_DDL_HELP))
                             .clicked()
                             && let Some(ddl) = ddl
@@ -170,7 +171,7 @@ impl Explorer {
                         if ui
                             .add_enabled(
                                 insert.is_some(),
-                                eframe::egui::Button::new(tr(i18n::INSERT_NAME)).small(),
+                                controls::small_button(tr(i18n::INSERT_NAME)),
                             )
                             .on_hover_text(tr(i18n::INSERT_NAME_HELP))
                             .clicked()
@@ -188,7 +189,7 @@ impl Explorer {
                 .show(ui, |ui| {
                     ui.colored_label(p.error, tr(error.title));
                     ui.label(RichText::new(&error.detail).small());
-                    ui.small_button(tr(i18n::CLOSE)).clicked()
+                    ui.add(controls::small_button(tr(i18n::CLOSE))).clicked()
                 })
                 .inner;
             if close {
@@ -264,7 +265,7 @@ impl Explorer {
             .map(|r| r.item)
             .filter(|i| i.kind != ObjectKind::Group)?;
         let mut action = None;
-        response.context_menu(|ui| {
+        controls::context_menu(response, |ui| {
             let data = data_action(item);
             if ui
                 .add_enabled(
@@ -503,6 +504,7 @@ mod tests {
             .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 |ui, (explorer, link, actions): &mut State| {
+                    crate::theme::install(ui.ctx());
                     if let Some(action) = explorer.ui(ui, link) {
                         actions.push(describe(action));
                     }

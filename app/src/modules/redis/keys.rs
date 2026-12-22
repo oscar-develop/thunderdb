@@ -21,6 +21,8 @@ use super::key_filter::{Action, KeyFilterBar};
 use crate::i18n::{self, count, number, tr};
 use crate::theme::{Palette, palette};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
+use crate::widgets::icons;
 use crate::widgets::list::ListState;
 use crate::widgets::tree_view::{TreeEvent, TreeRow, TreeSource, tree_view};
 use crate::widgets::wrap;
@@ -245,14 +247,13 @@ impl KeysView {
             // List and Tree go first, on the right, so the rest takes what is left and wraps in
             // whole pieces instead of running under them.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (mode, name) in [
-                    (ViewMode::List, i18n::VIEW_LIST),
-                    (ViewMode::Tree, i18n::VIEW_TREE),
-                ] {
-                    let on = self.snapshot.mode == mode;
-                    if ui.selectable_label(on, tr(name)).clicked() && !on {
-                        link.send(RedisCmd::SetMode(mode));
-                    }
+                let mut mode = self.snapshot.mode;
+                let modes = [
+                    (ViewMode::Tree, tr(i18n::VIEW_TREE)),
+                    (ViewMode::List, tr(i18n::VIEW_LIST)),
+                ];
+                if controls::segmented(ui, "redis-mode", &mut mode, &modes) {
+                    link.send(RedisCmd::SetMode(mode));
                 }
                 wrap::row(ui, |ui| {
                     let enter = wrap::together(ui, "name", |ui| {
@@ -295,18 +296,16 @@ impl KeysView {
             None => {}
         }
         ui.horizontal(|ui| {
-            if !self.read_only && ui.button(tr(i18n::NEW_KEY)).clicked() {
+            if !self.read_only
+                && controls::icon_text_button(ui, &icons::PLUS, tr(i18n::NEW_KEY), false).clicked()
+            {
                 self.detail.create();
             }
             if !self.read_only {
                 ui.separator();
             }
-            let filter = ui
-                .add(
-                    TextEdit::singleline(&mut self.filter)
-                        .hint_text(tr(i18n::KEY_FILTER))
-                        .desired_width(230.0),
-                )
+            let hint = tr(i18n::KEY_FILTER);
+            let filter = controls::search_field(ui, &mut self.filter, hint, 250.0)
                 .on_hover_text(tr(i18n::KEY_FILTER_HELP));
             if filter.changed() {
                 link.send(RedisCmd::SetFilter(self.filter.clone()));
@@ -427,7 +426,7 @@ impl KeysView {
         }
         let selected = self.list.selected;
         let mut delete = None;
-        out.response.context_menu(|ui| {
+        controls::context_menu(&out.response, |ui| {
             if ui.button(tr(i18n::COPY_KEY)).clicked() {
                 if let Some(row) = selected {
                     copy(ui, snapshot, row);
@@ -613,7 +612,10 @@ mod tests {
         Harness::builder()
             .with_size(vec2(1000.0, 800.0))
             .build_ui_state(
-                |ui, (view, link): &mut State| view.ui(ui, link),
+                |ui, (view, link): &mut State| {
+                    crate::theme::install(ui.ctx());
+                    view.ui(ui, link)
+                },
                 (view, link),
             )
     }
@@ -680,6 +682,7 @@ mod tests {
             .with_size(vec2(1000.0, 800.0))
             .build_ui_state(
                 |ui, (view, link): &mut State| {
+                    crate::theme::install(ui.ctx());
                     view.ui(ui, link);
                     view.dialogs(ui, link);
                 },
@@ -743,6 +746,7 @@ mod tests {
             .with_size(vec2(1300.0, 800.0))
             .build_ui_state(
                 |ui, (view, link): &mut State| {
+                    crate::theme::install(ui.ctx());
                     view.ui(ui, link);
                     view.dialogs(ui, link);
                 },

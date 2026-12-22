@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use eframe::egui::{
-    ComboBox, Context, DragValue, Grid, Id, Key, Label, Modifiers, RichText, TextEdit, Ui, vec2,
+    Context, DragValue, Grid, Id, Key, Label, Modifiers, RichText, TextEdit, Ui, vec2,
 };
 use thunderdb_core::{Text, UiError, json};
 use thunderdb_redis::detail::{Bytes, Item};
@@ -14,6 +14,7 @@ use thunderdb_redis::keys::display;
 
 use crate::i18n::{self, tr};
 use crate::theme::{self, dialog, palette, primary_button};
+use crate::widgets::controls;
 use crate::widgets::editor::{CodeEditor, Style, highlight_json};
 use crate::widgets::icons;
 
@@ -237,11 +238,7 @@ impl Form {
                     }
                     ui.end_row();
                     ui.label(tr(i18n::TYPE));
-                    ui.horizontal(|ui| {
-                        for (kind, name) in &TYPES {
-                            ui.selectable_value(&mut self.kind, kind.clone(), *name);
-                        }
-                    });
+                    controls::segmented(ui, "kind", &mut self.kind, &TYPES);
                     ui.end_row();
                     ui.label(tr(i18n::EXPIRY));
                     self.expiry(ui);
@@ -260,20 +257,21 @@ impl Form {
 
     fn expiry(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.expires, false, tr(i18n::NEVER_EXPIRES));
-            ui.selectable_value(&mut self.expires, true, tr(i18n::EXPIRES_IN));
+            let kinds = [
+                (false, tr(i18n::NEVER_EXPIRES)),
+                (true, tr(i18n::EXPIRES_IN)),
+            ];
+            controls::segmented(ui, "expires", &mut self.expires, &kinds);
             ui.add_enabled_ui(self.expires, |ui| {
                 // A hundred years: Redis doesn't accept just any number.
                 let max = 36_500 * 86_400 / UNITS[self.unit].1;
                 ui.add(DragValue::new(&mut self.amount).range(1..=max));
-                ComboBox::from_id_salt("redis-ttl-unit")
-                    .width(90.0)
-                    .selected_text(tr(UNITS[self.unit].0))
-                    .show_ui(ui, |ui| {
-                        for (i, (name, _)) in UNITS.iter().enumerate() {
-                            ui.selectable_value(&mut self.unit, i, tr(*name));
-                        }
-                    });
+                let units: Vec<(usize, &str)> = UNITS
+                    .iter()
+                    .map(|(name, _)| tr(*name))
+                    .enumerate()
+                    .collect();
+                controls::select(ui, "redis-ttl-unit", None, &mut self.unit, &units);
             });
         });
     }
@@ -305,10 +303,11 @@ impl Form {
             }
             KeyType::Set => i18n::MEMBER,
             KeyType::List if adding => {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.front, false, tr(i18n::AT_THE_END));
-                    ui.selectable_value(&mut self.front, true, tr(i18n::AT_THE_START));
-                });
+                let places = [
+                    (false, tr(i18n::AT_THE_END)),
+                    (true, tr(i18n::AT_THE_START)),
+                ];
+                controls::segmented(ui, "front", &mut self.front, &places);
                 i18n::VALUE
             }
             _ => i18n::VALUE,
@@ -323,7 +322,7 @@ impl Form {
                     ),
                     (i18n::COMPACT_JSON, json::compact),
                 ] {
-                    if ui.small_button(tr(name)).clicked() {
+                    if ui.add(controls::small_button(tr(name))).clicked() {
                         match convert(&self.value.text) {
                             Some(text) => {
                                 self.value.text = text;

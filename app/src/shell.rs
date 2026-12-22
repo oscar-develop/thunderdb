@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, CentralPanel, Color32, Context, Frame, Key, Layout, Margin, Modifiers, Panel,
-    Rect, RichText, Role, ScrollArea, Sense, TextureHandle, Ui, WidgetInfo, pos2, vec2,
+    RichText, Sense, TextureHandle, Ui, vec2,
 };
 use thunderdb_core::link::{Poll, RequestId, Waker};
-use thunderdb_core::module::Icon;
 use thunderdb_core::secrets::{Secret, SecretStore};
 use thunderdb_core::settings::Settings;
 use thunderdb_core::storage::{Storage, StorageCmd, StorageEvt};
 use thunderdb_core::{Lang, Profile, ProfileId, UiError};
 
+use crate::connections::{ConnectionList, ListOut, RowInfo, move_profile};
 use crate::i18n::{self, tr};
 use crate::modules::gallery::Scene;
 use crate::perf::Perf;
@@ -24,9 +24,9 @@ use crate::registry::{self, AppCx, ConnStatus, ConnectionView, ModuleUi, Probe};
 use crate::theme::{self, Palette, dialog, palette};
 use crate::update::{self, Checked, Release};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::form::{FormAction, ProfileForm};
 use crate::widgets::icons::{self, icon_button};
-use crate::widgets::list::paint_line;
 use crate::widgets::notices::Notices;
 use crate::widgets::tabs::{Tab, TabEvent, move_tab, tabs};
 use tokio::sync::oneshot::error::TryRecvError;
@@ -41,7 +41,7 @@ struct Connection {
 }
 
 enum Question {
-    DeleteProfile(ProfileId),
+    DeleteProfiles(Vec<ProfileId>),
     CloseTab(ProfileId),
     Quit,
 }
@@ -51,7 +51,7 @@ enum Testing {
     /// The already saved secrets are missing and must be requested from the keyring.
     Secrets {
         request: RequestId,
-        profile: Profile,
+        profile: Box<Profile>,
         typed: BTreeMap<String, Option<Secret>>,
     },
     Running(Probe),
@@ -74,6 +74,8 @@ pub struct Shell {
     shortcuts_open: bool,
     /// `None` until the disk is read.
     profiles: Option<Vec<Profile>>,
+    /// The connections in the sidebar.
+    list: ConnectionList,
     settings: Settings,
     /// The settings window, with the version and the updates.
     prefs: Preferences,
@@ -131,6 +133,7 @@ impl Shell {
             choosing_module: false,
             shortcuts_open: false,
             profiles: None,
+            list: ConnectionList::default(),
             settings,
             prefs: Preferences::default(),
             settings_unsaved: false,
@@ -234,7 +237,7 @@ impl Shell {
         if needs_saved && let Some(request) = self.send(StorageCmd::LoadSecrets(profile.id)) {
             self.testing = Some(Testing::Secrets {
                 request,
-                profile,
+                profile: Box::new(profile),
                 typed,
             });
         } else {
@@ -310,7 +313,9 @@ impl Shell {
             ui.set_width(380.0);
             ui.heading(tr(i18n::UPDATE_TITLE));
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("ThunderDB {}", release.version)).strong());
+            ui.label(
+                RichText::new(format!("ThunderDB {}", release.version)).font(theme::semibold(13.5)),
+            );
             ui.label(
                 RichText::new(format!(
                     "{} {}",
@@ -552,6 +557,7 @@ impl Shell {
             || self.confirm.is_some()
             || self.update.is_some()
             || self.choosing_module
+            || self.list.is_moving()
             || self.shortcuts_open;
         if modal_open || self.tabs.is_empty() {
             return;
@@ -576,12 +582,12 @@ impl Shell {
     fn sidebar(&mut self, ui: &mut Ui) {
         let fill = palette(ui).panel;
         Panel::left("sidebar")
-            .default_size(240.0)
-            .size_range(190.0..=420.0)
+            .default_size(260.0)
+            .size_range(210.0..=440.0)
             .frame(Frame::new().fill(fill).inner_margin(Margin::same(10)))
             .show(ui, |ui| {
                 // The logo and the name go back home, out of the settings.
-                let name = RichText::new("ThunderDB").size(16.0).strong();
+                let name = RichText::new("ThunderDB").font(theme::semibold(17.0));
                 let button = match &self.logo {
                     Some(logo) => {
                         egui::Button::new((egui::Image::new((logo.id(), vec2(26.0, 26.0))), name))
@@ -598,13 +604,15 @@ impl Shell {
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let all = tr(i18n::ALL_CONNECTIONS);
-                if nav_row(ui, &icons::ALL, all, self.active_module.is_none()) {
+                if controls::nav_item(ui, &icons::ALL, all, self.active_module.is_none()).clicked()
+                {
                     self.active_module = None;
                     self.prefs.open = false;
                 }
                 for (i, module) in self.modules.iter().enumerate() {
                     let m = module.module();
-                    if nav_row(ui, &m.icon(), m.name(), self.active_module == Some(i)) {
+                    let selected = self.active_module == Some(i);
+                    if controls::nav_item(ui, &m.icon(), m.name(), selected).clicked() {
                         self.active_module = Some(i);
                         self.prefs.open = false;
                     }
@@ -677,95 +685,60 @@ impl Shell {
 
     fn profile_list(&mut self, ui: &mut Ui) {
         let filter = self.active_module.map(|m| self.modules[m].module().id());
-        let mut create = false;
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(tr(i18n::CONNECTIONS))
-                    .small()
-                    .color(palette(ui).muted),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(self.profiles.is_some(), |ui| {
-                    create = icon_button(ui, &icons::PLUS, tr(i18n::NEW_CONNECTION)).clicked();
-                });
-            });
-        });
-        if create {
-            match self.active_module {
-                Some(m) => self.form = Some(ProfileForm::create(self.modules[m].module())),
-                None => self.choosing_module = true,
-            }
-        }
-        let Some(profiles) = &self.profiles else {
-            ui.weak(tr(i18n::LOADING));
-            return;
-        };
-        let shown = |favorite: bool| -> Vec<&Profile> {
-            profiles
-                .iter()
-                .filter(|p| {
-                    p.favorite == favorite && filter.as_ref().is_none_or(|id| p.module == *id)
-                })
+        // Taken out while it is drawn, so the rest of the window can be read.
+        let mut list = std::mem::take(&mut self.list);
+        let mut folded = std::mem::take(&mut self.settings.folded);
+        let before = folded.clone();
+        let shown: Option<Vec<&Profile>> = self.profiles.as_ref().map(|all| {
+            all.iter()
+                .filter(|p| filter.as_ref().is_none_or(|id| p.module == *id))
                 .collect()
-        };
-        let (favorites, others) = (shown(true), shown(false));
-        let mut action = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if favorites.is_empty() && others.is_empty() {
-                ui.add_space(4.0);
-                ui.weak(tr(i18n::NO_CONNECTIONS));
-                return;
-            }
-            let groups = [
-                (i18n::FAVORITE_CONNECTIONS, &favorites),
-                (i18n::OTHER_CONNECTIONS, &others),
-            ];
-            for (title, group) in groups {
-                if group.is_empty() {
-                    continue;
-                }
-                // Without favorites there is a single list and it needs no title.
-                if !favorites.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(tr(title)).small().color(palette(ui).muted));
-                }
-                if let Some(a) = self.group(ui, group, filter.is_none()) {
-                    action = Some(a);
-                }
-            }
         });
-        match action {
-            Some(ListAction::Row(RowAction::Open, profile)) => self.open(&profile),
-            Some(ListAction::Row(RowAction::Edit, profile)) => {
-                if let Some(m) = self.module_of(&profile) {
+        let p = palette(ui);
+        let info = |profile: &Profile| {
+            let module = self.module_of(profile).map(|m| self.modules[m].module());
+            let tab = self.tabs.iter().position(|t| t.profile.id == profile.id);
+            RowInfo {
+                icon: module.map_or(icons::DATABASE, |m| m.icon()),
+                tint: module.map_or(p.muted, |m| kind_color(&m.id(), p)),
+                summary: module.map(|m| m.summary(profile)).unwrap_or_default(),
+                dot: tab.and_then(|t| status_color(self.tabs[t].view.status(), p)),
+                active: !self.prefs.open && tab == Some(self.active_tab),
+            }
+        };
+        let out = list.ui(ui, shown.as_deref(), &mut folded, &info);
+        self.list = list;
+        let changed = folded != before;
+        self.settings.folded = folded;
+        if changed {
+            self.send(StorageCmd::SaveSettings(self.settings.clone()));
+        }
+        if let Some(out) = out {
+            self.list_out(out);
+        }
+    }
+
+    fn list_out(&mut self, out: ListOut) {
+        match out {
+            ListOut::New => self.new_connection(),
+            ListOut::Open(ids) => {
+                for id in ids {
+                    if let Some(profile) = self.profile(id) {
+                        self.open(&profile);
+                    }
+                }
+            }
+            ListOut::Edit(id) => {
+                if let Some(profile) = self.profile(id)
+                    && let Some(m) = self.module_of(&profile)
+                {
                     self.form = Some(ProfileForm::edit(profile, self.modules[m].module()));
                 }
             }
-            Some(ListAction::Row(RowAction::Favorite, mut profile)) => {
-                profile.favorite = !profile.favorite;
-                // Moves at once; the storage confirms it with `ProfileSaved`.
-                if let Some(shown) = self
-                    .profiles
-                    .iter_mut()
-                    .flatten()
-                    .find(|p| p.id == profile.id)
-                {
-                    shown.favorite = profile.favorite;
-                }
-                self.send(StorageCmd::SaveProfile {
-                    profile,
-                    secrets: BTreeMap::new(),
-                });
-            }
-            Some(ListAction::Row(RowAction::Delete, profile)) => {
-                let confirm = Confirm::new(
-                    tr(i18n::DELETE_PROFILE),
-                    format!("{}\n\n{}", profile.name, tr(i18n::DELETE_PROFILE_BODY)),
-                    tr(i18n::DELETE),
-                );
-                self.confirm = Some((Question::DeleteProfile(profile.id), confirm));
-            }
-            Some(ListAction::Move { id, target, after }) => {
+            ListOut::Favorite(ids, on) => self.change(&ids, |p| p.favorite = on),
+            ListOut::SetFolder(ids, folder) => self.change(&ids, |p| p.folder.clone_from(&folder)),
+            ListOut::Delete(ids) => self.ask_delete(ids),
+            ListOut::Move { id, target, after } => {
                 if let Some(profiles) = &mut self.profiles
                     && move_profile(profiles, id, target, after)
                 {
@@ -773,62 +746,57 @@ impl Shell {
                     self.send(StorageCmd::ReorderProfiles(order));
                 }
             }
-            None => {}
         }
     }
 
-    /// One group of the sidebar. Its rows are reordered by dragging them, within the group.
-    fn group(&self, ui: &mut Ui, group: &[&Profile], show_kind: bool) -> Option<ListAction> {
-        let p = palette(ui);
-        let mut action = None;
-        let mut rects = Vec::with_capacity(group.len());
-        let (mut dragging, mut dropped) = (None, None);
-        for (i, profile) in group.iter().enumerate() {
-            let module = self.module_of(profile).map(|m| self.modules[m].module());
-            let tab = self.tabs.iter().find(|t| t.profile.id == profile.id);
-            let dot = tab.and_then(|t| status_color(t.view.status(), p));
-            let summary = module.map(|m| m.summary(profile)).unwrap_or_default();
-            let kind = module.filter(|_| show_kind).map(|m| m.icon());
-            let (response, row) = profile_row(ui, profile, &summary, kind.as_ref(), dot);
-            rects.push(response.rect);
-            if response.dragged() {
-                dragging = Some(i);
-            }
-            if response.drag_stopped() {
-                dropped = Some(i);
-            }
-            if let Some(row) = row {
-                action = Some(ListAction::Row(row, (*profile).clone()));
+    /// Changes these profiles at once; the storage confirms them with `ProfileSaved`.
+    fn change(&mut self, ids: &[ProfileId], change: impl Fn(&mut Profile)) {
+        let mut changed = Vec::new();
+        for profile in self.profiles.iter_mut().flatten() {
+            if ids.contains(&profile.id) {
+                change(profile);
+                changed.push(profile.clone());
             }
         }
-        let pointer = ui.input(|i| i.pointer.latest_pos());
-        if let (Some(from), Some(pointer)) = (dragging.or(dropped), pointer) {
-            // The gap the pointer is over: 0 is before the first row.
-            let slot = rects.iter().filter(|r| r.center().y < pointer.y).count();
-            let moves = slot != from && slot != from + 1;
-            if dragging.is_some() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                if moves {
-                    let y = match slot {
-                        0 => rects[0].top() - 1.0,
-                        n => rects[n - 1].bottom() + 1.0,
-                    };
-                    let line = egui::Stroke::new(2.0, p.accent);
-                    ui.painter().hline(rects[from].x_range(), y, line);
-                }
-            } else if moves {
-                let (target, after) = match slot {
-                    0 => (group[0].id, false),
-                    n => (group[n - 1].id, true),
-                };
-                action = Some(ListAction::Move {
-                    id: group[from].id,
-                    target,
-                    after,
-                });
-            }
+        for profile in changed {
+            self.send(StorageCmd::SaveProfile {
+                profile,
+                secrets: BTreeMap::new(),
+            });
         }
-        action
+    }
+
+    fn ask_delete(&mut self, ids: Vec<ProfileId>) {
+        /// Names listed one by one in the question.
+        const NAMED: usize = 10;
+        let mut names: Vec<String> = self
+            .profiles
+            .iter()
+            .flatten()
+            .filter(|p| ids.contains(&p.id))
+            .map(|p| p.name.clone())
+            .collect();
+        let (title, body) = if names.len() > 1 {
+            (i18n::DELETE_PROFILES, i18n::DELETE_PROFILES_BODY)
+        } else {
+            (i18n::DELETE_PROFILE, i18n::DELETE_PROFILE_BODY)
+        };
+        if names.len() > NAMED {
+            let more = names.len() - NAMED;
+            names.truncate(NAMED);
+            names.push(format!("+ {}", i18n::number(more)));
+        }
+        let body = format!("{}\n\n{}", names.join("\n"), tr(body));
+        let confirm = Confirm::new(tr(title), body, tr(i18n::DELETE));
+        self.confirm = Some((Question::DeleteProfiles(ids), confirm));
+    }
+
+    /// The form of a new connection, of the kind in sight or asking for it.
+    fn new_connection(&mut self) {
+        match self.active_module {
+            Some(m) => self.form = Some(ProfileForm::create(self.modules[m].module())),
+            None => self.choosing_module = true,
+        }
     }
 
     /// "New connection" from "All": which kind it is.
@@ -845,7 +813,8 @@ impl Shell {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (i, module) in self.modules.iter().enumerate() {
                 let m = module.module();
-                if m.id() != crate::modules::gallery::ID && nav_row(ui, &m.icon(), m.name(), false)
+                if m.id() != crate::modules::gallery::ID
+                    && controls::nav_item(ui, &m.icon(), m.name(), false).clicked()
                 {
                     chosen = Some(i);
                 }
@@ -906,36 +875,48 @@ impl Shell {
         }
     }
 
-    fn welcome(&self, ui: &mut Ui) {
-        let top = (ui.available_height() * 0.5 - 110.0).max(20.0);
+    fn welcome(&mut self, ui: &mut Ui) {
+        let top = (ui.available_height() * 0.5 - 130.0).max(20.0);
+        let mut create = false;
         ui.vertical_centered(|ui| {
             ui.add_space(top);
             if let Some(logo) = &self.logo {
                 ui.image((logo.id(), vec2(112.0, 112.0)));
             }
             ui.add_space(14.0);
-            ui.heading("ThunderDB");
+            ui.label(RichText::new("ThunderDB").font(theme::semibold(24.0)));
             ui.weak(tr(i18n::EMPTY_BODY));
+            ui.add_space(12.0);
+            if self.profiles.is_some() {
+                let text = tr(i18n::NEW_CONNECTION);
+                create = controls::icon_text_button(ui, &icons::PLUS, text, true).clicked();
+            }
         });
+        if create {
+            self.new_connection();
+        }
     }
 
     fn shortcuts_dialog(&mut self, ctx: &Context) {
         let mut close = false;
         let modal = dialog(ctx, "shortcuts").show(ctx, |ui| {
-            ui.set_width(500.0);
+            ui.set_width(560.0);
             ui.heading(tr(i18n::SHORTCUTS));
             ui.add_space(8.0);
-            egui::Grid::new("shortcut-grid")
-                .num_columns(2)
-                .spacing([24.0, 6.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    for (keys, what) in SHORTCUTS {
-                        ui.label(RichText::new(*keys).monospace());
-                        ui.label(tr(*what));
-                        ui.end_row();
-                    }
-                });
+            // The title, the button and the margins stay in sight in a low window.
+            theme::dialog_scroll(ctx, 170.0).show(ui, |ui| {
+                egui::Grid::new("shortcut-grid")
+                    .num_columns(2)
+                    .spacing([24.0, 6.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (keys, what) in SHORTCUTS {
+                            ui.label(RichText::new(*keys).monospace());
+                            ui.label(tr(*what));
+                            ui.end_row();
+                        }
+                    });
+            });
             ui.add_space(10.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(tr(i18n::CLOSE)).clicked() {
@@ -950,6 +931,11 @@ impl Shell {
 
     fn dialogs(&mut self, ctx: &Context) {
         self.module_picker(ctx);
+        let folders = self.profiles.iter().flatten().map(|p| p.folder.clone());
+        let folders = folders.filter(|f| !f.is_empty()).collect();
+        if let Some(out) = self.list.dialog(ctx, &folders) {
+            self.list_out(out);
+        }
         if let Some(action) = self.form.as_mut().and_then(|f| f.show(ctx)) {
             self.testing = None;
             match action {
@@ -967,8 +953,10 @@ impl Shell {
             && accepted
         {
             match question {
-                Question::DeleteProfile(id) => {
-                    self.send(StorageCmd::DeleteProfile(id));
+                Question::DeleteProfiles(ids) => {
+                    for id in ids {
+                        self.send(StorageCmd::DeleteProfile(id));
+                    }
                 }
                 Question::CloseTab(id) => self.close_tab(id),
                 Question::Quit => {
@@ -1038,159 +1026,17 @@ fn load_logo(ctx: &Context) -> Option<TextureHandle> {
     Some(ctx.load_texture("logo", image, options))
 }
 
-/// A row of the sidebar's navigation (and of the kind picker).
-fn nav_row(ui: &mut Ui, icon: &Icon, name: &str, selected: bool) -> bool {
-    let p = palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
-    let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 6.0, p.hover);
-    } else if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 6.0, p.raised);
-    }
-    let color = if selected { p.accent_ink } else { p.muted };
-    let at = Rect::from_min_size(
-        pos2(rect.left() + 9.0, rect.center().y - 9.0),
-        vec2(18.0, 18.0),
-    );
-    icons::paint(painter, at, icon, color);
-    let text = rect.with_min_x(rect.left() + 36.0);
-    paint_line(painter, text, name, theme::body(), p.ink, false);
-    response.clicked()
-}
-
-#[derive(Clone, Copy)]
-enum RowAction {
-    Open,
-    Edit,
-    Favorite,
-    Delete,
-}
-
-enum ListAction {
-    Row(RowAction, Profile),
-    /// Dragged next to `target`: before it, or after it if `after`.
-    Move {
-        id: ProfileId,
-        target: ProfileId,
-        after: bool,
-    },
-}
-
-/// Puts `id` before or after `target`. Says whether anything changed.
-fn move_profile(
-    profiles: &mut Vec<Profile>,
-    id: ProfileId,
-    target: ProfileId,
-    after: bool,
-) -> bool {
-    if id == target {
-        return false;
-    }
-    let Some(from) = profiles.iter().position(|p| p.id == id) else {
-        return false;
-    };
-    let profile = profiles.remove(from);
-    let Some(to) = profiles.iter().position(|p| p.id == target) else {
-        profiles.insert(from, profile);
-        return false;
-    };
-    profiles.insert(to + usize::from(after), profile);
-    true
-}
-
-/// `kind` is the icon of the connection's kind, shown when every kind is listed together.
-fn profile_row(
-    ui: &mut Ui,
-    profile: &Profile,
-    summary: &str,
-    kind: Option<&Icon>,
-    dot: Option<Color32>,
-) -> (egui::Response, Option<RowAction>) {
-    let p = palette(ui);
-    let mut action = None;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-    // Its own id: the hover buttons of another row change the automatic ones, and a drag
-    // would be lost halfway.
-    let id = ui.scope_id().with(("profile-row", profile.id));
-    let response = ui.interact(rect, id, Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &profile.name));
-    let hovered = response.contains_pointer();
-    if response.dragged() {
-        ui.painter().rect_filled(rect, 6.0, p.hover);
-    } else if hovered || response.has_focus() {
-        ui.painter().rect_filled(rect, 6.0, p.raised);
-    }
-    let mut text = rect.shrink2(vec2(9.0, 4.0));
-    if let Some(icon) = kind {
-        let at = Rect::from_min_size(pos2(text.left(), rect.center().y - 8.0), vec2(16.0, 16.0));
-        icons::paint(ui.painter(), at, icon, p.muted);
-        text.min.x += 24.0;
-    }
-    if hovered {
-        text.max.x -= 80.0;
-    }
-    let (top, bottom) = text.split_top_bottom_at_fraction(0.55);
-    let width = paint_line(
-        ui.painter(),
-        top,
-        &profile.name,
-        theme::body(),
-        p.ink,
-        false,
-    );
-    paint_line(
-        ui.painter(),
-        bottom,
-        summary,
-        theme::small(),
-        p.muted,
-        false,
-    );
-    if let Some(color) = dot {
-        let at = pos2(top.left() + width + 10.0, top.center().y);
-        ui.painter().circle_filled(at, 3.0, color);
-    }
-    let favorite = if profile.favorite {
-        i18n::REMOVE_FAVORITE
+/// The colour that tells the kinds of connection apart.
+fn kind_color(id: &thunderdb_core::module::ModuleId, p: &Palette) -> Color32 {
+    if *id == thunderdb_redis::ID {
+        p.special
+    } else if *id == thunderdb_postgres::ID {
+        p.key
+    } else if *id == thunderdb_mongo::ID {
+        p.ok
     } else {
-        i18n::ADD_FAVORITE
-    };
-    if hovered {
-        let buttons = Rect::from_min_max(pos2(rect.right() - 80.0, rect.top()), rect.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal_centered(|ui| {
-                if icons::star(ui, profile.favorite, tr(favorite)).clicked() {
-                    action = Some(RowAction::Favorite);
-                }
-                if icon_button(ui, &icons::EDIT, tr(i18n::EDIT)).clicked() {
-                    action = Some(RowAction::Edit);
-                }
-                if icon_button(ui, &icons::TRASH, tr(i18n::DELETE)).clicked() {
-                    action = Some(RowAction::Delete);
-                }
-            });
-        });
+        p.accent_ink
     }
-    response.context_menu(|ui| {
-        for (label, choice) in [
-            (i18n::OPEN, RowAction::Open),
-            (favorite, RowAction::Favorite),
-            (i18n::EDIT, RowAction::Edit),
-            (i18n::DELETE, RowAction::Delete),
-        ] {
-            if ui.button(tr(label)).clicked() {
-                action = Some(choice);
-                ui.close();
-            }
-        }
-    });
-    if response.clicked() && action.is_none() {
-        action = Some(RowAction::Open);
-    }
-    (response, action)
 }
 
 /// The keyboard shortcuts, as the list shows them.
@@ -1206,6 +1052,9 @@ const SHORTCUTS: &[(&str, thunderdb_core::Text)] = &[
     ("Esc", i18n::SHORTCUT_ESCAPE),
     ("Ctrl+Tab / Ctrl+Shift+Tab", i18n::SHORTCUT_TABS),
     ("Ctrl+W", i18n::SHORTCUT_CLOSE_TAB),
+    ("Ctrl+Click / Shift+Click", i18n::SHORTCUT_PICK),
+    ("Ctrl+A", i18n::SHORTCUT_PICK_ALL),
+    ("Del", i18n::SHORTCUT_PICK_DELETE),
     ("Ctrl+,", i18n::SHORTCUT_SETTINGS),
     ("F1 / Ctrl+/", i18n::SHORTCUT_HELP),
     ("F12", i18n::SHORTCUT_PERF),
@@ -1214,6 +1063,7 @@ const SHORTCUTS: &[(&str, thunderdb_core::Text)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Role;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use thunderdb_core::secrets::MemoryStore;
@@ -1262,7 +1112,10 @@ mod tests {
         let mut h = harness(dir.path(), &keyring);
 
         // From "All" it first asks for the kind; the last "Redis" is the dialog's, not the sidebar's.
-        h.get_by_label(tr(i18n::NEW_CONNECTION)).click();
+        h.get_all_by_label(tr(i18n::NEW_CONNECTION))
+            .next()
+            .unwrap()
+            .click();
         h.run_steps(3);
         h.get_by_label(tr(i18n::CONNECTION_TYPE));
         h.get_all_by_label("Redis").last().unwrap().click();
@@ -1384,6 +1237,178 @@ mod tests {
             h.step();
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The window with these connections, of Redis, already saved.
+    fn with_profiles(
+        dir: &std::path::Path,
+        names: &[&str],
+    ) -> (Harness<'static, Option<Shell>>, Vec<ProfileId>) {
+        let mut h = harness(dir, &Arc::default());
+        let mut ids = Vec::new();
+        for name in names {
+            let mut profile = Profile::new(&thunderdb_redis::RedisModule);
+            profile.name = (*name).into();
+            ids.push(profile.id);
+            h.state_mut()
+                .as_mut()
+                .unwrap()
+                .send(StorageCmd::SaveProfile {
+                    profile,
+                    secrets: BTreeMap::new(),
+                });
+        }
+        let count = names.len();
+        settle(&mut h, move |s| {
+            s.profiles.iter().flatten().count() == count
+        });
+        (h, ids)
+    }
+
+    fn tick(h: &mut Harness<'_, Option<Shell>>, name: &str) {
+        h.get_by_label(&format!("{} {name}", tr(i18n::SELECT)))
+            .click();
+        h.run_steps(3);
+    }
+
+    fn listed(s: &Shell) -> Vec<&str> {
+        let profiles = s.profiles.iter().flatten();
+        profiles.map(|p| p.name.as_str()).collect()
+    }
+
+    #[test]
+    fn several_connections_are_deleted_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, _) = with_profiles(dir.path(), &["uno", "dos", "tres"]);
+        tick(&mut h, "uno");
+        tick(&mut h, "tres");
+        h.get_by_label(tr(i18n::DELETE)).click();
+        h.run_steps(3);
+        assert_eq!(listed(h.state().as_ref().unwrap()).len(), 3);
+        h.get_by_label(tr(i18n::DELETE_PROFILES));
+        h.get_all_by_label(tr(i18n::DELETE)).last().unwrap().click();
+        settle(&mut h, |s| listed(s) == ["dos"]);
+        assert!(h.state().as_ref().unwrap().tabs.is_empty(), "nothing opens");
+    }
+
+    #[test]
+    fn connections_hidden_by_the_search_are_left_out_of_the_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, ids) = with_profiles(dir.path(), &["uno", "dos", "tres"]);
+        // Ctrl+A is the list's only with the mouse over it.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(3);
+        assert!(h.query_by_label(tr(i18n::MOVE_TO_FOLDER)).is_none());
+        h.get_by_label("dos").hover();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(3);
+        h.state_mut().as_mut().unwrap().list.filter = "tres".into();
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::MOVE_TO_FOLDER)).click();
+        h.run_steps(3);
+        h.event(egui::Event::Text("Trabajo".into()));
+        h.run_steps(2);
+        h.get_by_label(tr(i18n::SAVE)).click();
+        h.run_steps(3);
+        let shell = h.state().as_ref().unwrap();
+        let folder = |id| shell.profile(id).unwrap().folder;
+        assert_eq!(
+            ids.iter().map(|id| folder(*id)).collect::<Vec<_>>(),
+            ["", "", "Trabajo"]
+        );
+    }
+
+    #[test]
+    fn folders_collapse_one_by_one_or_all_and_stay_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, ids) = with_profiles(dir.path(), &["uno", "dos", "tres"]);
+        let shell = h.state_mut().as_mut().unwrap();
+        shell.list_out(ListOut::SetFolder(vec![ids[0]], "Trabajo".into()));
+        shell.list_out(ListOut::SetFolder(vec![ids[1]], "Casa".into()));
+        h.run_steps(3);
+        h.get_by_label("Trabajo").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("uno").is_none());
+        assert!(h.query_by_label("dos").is_some());
+        h.get_by_label(tr(i18n::FOLD_ALL)).click();
+        h.run_steps(3);
+        assert!(h.query_by_label("dos").is_none());
+        // Those without a folder have nowhere to hide.
+        assert!(h.query_by_label("tres").is_some());
+
+        // The search finds what is in a collapsed folder.
+        h.state_mut().as_mut().unwrap().list.filter = "uno".into();
+        h.run_steps(3);
+        assert!(h.query_by_label("uno").is_some());
+        h.state_mut().as_mut().unwrap().list.filter.clear();
+        h.run_steps(3);
+        assert!(h.query_by_label("uno").is_none());
+
+        // Kept for the next time.
+        h.state_mut().as_mut().unwrap().shutdown();
+        drop(h);
+        let mut h = harness(dir.path(), &Arc::default());
+        assert!(h.query_by_label("uno").is_none());
+        h.get_by_label(tr(i18n::UNFOLD_ALL)).click();
+        h.run_steps(3);
+        assert!(h.query_by_label("uno").is_some());
+        assert!(h.query_by_label("dos").is_some());
+    }
+
+    /// Moves the mouse with the button held from one point to another.
+    fn drag(h: &mut Harness<'_, Option<Shell>>, from: egui::Pos2, to: egui::Pos2) {
+        h.hover_at(from);
+        h.run_steps(1);
+        h.drag_at(from);
+        h.run_steps(1);
+        for step in 1..=6 {
+            h.hover_at(from.lerp(to, step as f32 / 6.0));
+            h.run_steps(1);
+        }
+        h.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn a_connection_is_dragged_to_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, ids) = with_profiles(dir.path(), &["uno", "dos"]);
+        let shell = h.state_mut().as_mut().unwrap();
+        shell.list_out(ListOut::SetFolder(vec![ids[0]], "Trabajo".into()));
+        h.run_steps(3);
+        let from = h.get_by_label("dos").rect().center();
+        let to = h.get_by_label("Trabajo").rect().center();
+        drag(&mut h, from, to);
+        let shell = h.state().as_ref().unwrap();
+        assert_eq!(shell.profile(ids[1]).unwrap().folder, "Trabajo");
+    }
+
+    #[test]
+    fn the_dialogs_fit_in_a_small_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), &Arc::default());
+        h.set_size(vec2(820.0, 480.0));
+        let fits = |h: &Harness<'_, Option<Shell>>, title: &str, button: &str| {
+            let title = h.get_all_by_label(title).last().unwrap().rect();
+            let button = h.get_all_by_label(button).last().unwrap().rect();
+            assert!(title.top() > 0.0, "the title is cut: {title:?}");
+            assert!(button.bottom() < 480.0, "the button is cut: {button:?}");
+        };
+        h.state_mut().as_mut().unwrap().shortcuts_open = true;
+        h.run_steps(5);
+        fits(&h, tr(i18n::SHORTCUTS), tr(i18n::CLOSE));
+        let shell = h.state_mut().as_mut().unwrap();
+        shell.shortcuts_open = false;
+        shell.active_module = Some(1);
+        shell.new_connection();
+        h.run_steps(5);
+        fits(&h, tr(i18n::NEW_CONNECTION), tr(i18n::SAVE));
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Area, Button, ComboBox, Frame, Id, Key, Layout, Margin, Modifiers, Order, Panel,
-    RichText, Role, ScrollArea, Sense, Spinner, Ui, WidgetInfo, vec2,
+    Align, Area, Button, Frame, Id, Key, Layout, Margin, Modifiers, Order, Panel, RichText, Role,
+    ScrollArea, Sense, Spinner, Ui, WidgetInfo, vec2,
 };
 use thunderdb_core::UiError;
 use thunderdb_core::history::History;
@@ -26,8 +26,11 @@ use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, palette};
 use crate::widgets::autoclose;
+use crate::widgets::choice::Choice;
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::editor::{self, CodeEditor, Style, byte_index};
+use crate::widgets::icons;
 use crate::widgets::saved::{self, Pick};
 use crate::widgets::table::{Column, TableEvent, TableState};
 
@@ -495,12 +498,10 @@ impl QueryTab {
         let p = palette(ui);
         ui.horizontal_wrapped(|ui| {
             let ready = matches!(self.conn, Conn::Ready) && self.running.is_none();
-            let button = theme::primary_button(ui, tr(i18n::RUN_STATEMENT));
-            if ui
-                .add_enabled(ready, button)
-                .on_hover_text("Ctrl+Intro")
-                .clicked()
-            {
+            let run = ui.add_enabled_ui(ready, |ui| {
+                controls::icon_text_button(ui, &icons::PLAY, tr(i18n::RUN_STATEMENT), true)
+            });
+            if run.inner.on_hover_text("Ctrl+Intro").clicked() {
                 action = Some(Action::Run(false));
             }
             if ui
@@ -511,7 +512,7 @@ impl QueryTab {
                 action = Some(Action::Run(true));
             }
             ui.add_enabled_ui(ready, |ui| {
-                ui.menu_button(tr(i18n::EXPLAIN), |ui| {
+                controls::menu_button(ui, tr(i18n::EXPLAIN), |ui| {
                     if ui
                         .button(tr(i18n::EXPLAIN_PLAN))
                         .on_hover_text("Ctrl+E")
@@ -534,23 +535,13 @@ impl QueryTab {
                 link.send(PgCmd::Cancel(self.id));
             }
             ui.separator();
-            let mut chosen = None;
-            ComboBox::from_id_salt(("pg-database", self.id))
-                .selected_text(&self.database)
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    for database in cx.databases {
-                        if ui
-                            .selectable_label(*database == self.database, database)
-                            .clicked()
-                        {
-                            chosen = Some(database.clone());
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(tr(i18n::DATABASE));
-            if let Some(database) = chosen
+            let current = cx.databases.iter().position(|d| *d == self.database);
+            let (combo, picked) = Choice::new("pg-database", self.database.as_str())
+                .icon(&icons::DATABASE)
+                .width(180.0)
+                .show(ui, cx.databases, current);
+            combo.on_hover_text(tr(i18n::DATABASE));
+            if let Some(database) = picked.and_then(|i| cx.databases.get(i)).cloned()
                 && database != self.database
                 && self.running.is_none()
             {
@@ -592,7 +583,7 @@ impl QueryTab {
                 action = Some(Action::Format);
             }
             ui.separator();
-            ui.checkbox(&mut self.autocommit, "Autocommit")
+            controls::toggle(ui, &mut self.autocommit, "Autocommit")
                 .on_hover_text(tr(i18n::AUTOCOMMIT_HELP));
             if self.tx != TxState::Idle {
                 let (text, color) = if self.tx == TxState::Open {
@@ -622,7 +613,7 @@ impl QueryTab {
                 }
             }
             if cx.read_only {
-                ui.label(RichText::new(tr(i18n::READ_ONLY)).color(p.accent_ink));
+                controls::pill(ui, tr(i18n::READ_ONLY), p.accent_ink);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 match (&self.conn, &self.running) {
@@ -1081,8 +1072,8 @@ impl QueryTab {
                     }
                     if output.plan.is_some() {
                         ui.separator();
-                        ui.selectable_value(&mut self.plan_as_rows, false, tr(i18n::PLAN));
-                        ui.selectable_value(&mut self.plan_as_rows, true, "JSON");
+                        let kinds = [(false, tr(i18n::PLAN)), (true, "JSON")];
+                        controls::segmented(ui, "plan", &mut self.plan_as_rows, &kinds);
                     }
                     if !output.columns.is_empty() {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1207,7 +1198,7 @@ pub fn status_line(ui: &mut Ui, output: &Output) {
 pub fn export_menu(ui: &mut Ui, enabled: bool) -> Option<Format> {
     let mut chosen = None;
     ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button(tr(i18n::EXPORT), |ui| {
+        controls::menu_button(ui, tr(i18n::EXPORT), |ui| {
             for format in Format::ALL {
                 if ui.button(format.label()).clicked() {
                     chosen = Some(format);
@@ -1215,7 +1206,6 @@ pub fn export_menu(ui: &mut Ui, enabled: bool) -> Option<Format> {
                 }
             }
         })
-        .response
         .on_hover_text(tr(i18n::EXPORT_HELP))
         .on_disabled_hover_text(tr(i18n::EXPORT_ONLY_READS));
     });
@@ -1242,7 +1232,11 @@ pub fn error_box(ui: &mut Ui, error: &UiError, not_run: bool) {
     let p = palette(ui);
     Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
-            ui.label(RichText::new(tr(error.title)).color(p.error).strong());
+            ui.label(
+                RichText::new(tr(error.title))
+                    .font(crate::theme::semibold(13.5))
+                    .color(p.error),
+            );
             ui.label(RichText::new(&error.detail).font(theme::mono()));
             if let Some(hint) = &error.hint {
                 ui.label(format!("{}: {hint}", tr(i18n::HINT)));
@@ -1414,6 +1408,7 @@ mod timing {
             .with_size(vec2(1280.0, 800.0))
             .build_ui_state(
                 |ui, b: &mut Bench| {
+                    crate::theme::install(ui.ctx());
                     let databases = vec!["postgres".to_owned()];
                     let cx = TabContext {
                         catalog: Some(&b.catalog),

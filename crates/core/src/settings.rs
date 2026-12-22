@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::text::Lang;
@@ -24,6 +26,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Version the user decided to skip: it is not announced again.
     pub skipped_version: String,
+    /// Collapsed folders of the connection list.
+    pub folded: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -35,6 +39,7 @@ impl Default for Settings {
             history_limit: 1000,
             check_updates: true,
             skipped_version: String::new(),
+            folded: BTreeSet::new(),
         }
     }
 }

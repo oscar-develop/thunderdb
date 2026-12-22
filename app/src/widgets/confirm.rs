@@ -66,14 +66,23 @@ impl Confirm {
             if let Some(expected) = &self.expected {
                 ui.horizontal(|ui| {
                     ui.label(tr(i18n::TYPE_TO_CONFIRM));
-                    ui.label(RichText::new(expected).monospace().strong());
+                    ui.label(
+                        RichText::new(expected)
+                            .font(theme::mono())
+                            .color(p.accent_ink),
+                    );
                 });
                 ui.add(TextEdit::singleline(&mut self.typed).font(theme::mono()));
                 ready = self.typed == *expected;
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let accept = Button::new(RichText::new(&self.action).color(p.bg)).fill(p.error);
+                let accept = Button::new(
+                    RichText::new(&self.action)
+                        .font(theme::semibold(13.5))
+                        .color(p.bg),
+                )
+                .fill(p.error);
                 if ui.add_enabled(ready, accept).clicked() {
                     answer = Some(true);
                 }

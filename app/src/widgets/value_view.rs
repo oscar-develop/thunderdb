@@ -8,6 +8,7 @@ use eframe::egui::{Id, Painter, Rect, Stroke, Ui, pos2, text::LayoutJob};
 use thunderdb_core::json::{self, TokenKind};
 use thunderdb_core::value::{ValueDoc, ValueView};
 
+use super::controls;
 use super::list::{ListSpec, ListState};
 use crate::i18n::{self, tr};
 use crate::theme::{self, Palette, palette};
@@ -72,19 +73,16 @@ impl ValueViewer {
         let mut view = self.view.unwrap_or_else(|| doc.best_view());
         ui.horizontal(|ui| {
             ui.add_space(6.0);
-            for (option, name) in [
+            let mut views = vec![
                 (ValueView::Json, "JSON"),
                 (ValueView::Text, tr(i18n::TEXT)),
                 (ValueView::Hex, "Hex"),
-            ] {
-                ui.add_enabled_ui(available(&doc, option), |ui| {
-                    if ui.selectable_label(view == option, name).clicked() {
-                        view = option;
-                        self.view = Some(option);
-                        self.list = ListState::default();
-                        self.chosen = None;
-                    }
-                });
+            ];
+            views.retain(|(option, _)| available(&doc, *option));
+            if controls::segmented(ui, id.with("view"), &mut view, &views) {
+                self.view = Some(view);
+                self.list = ListState::default();
+                self.chosen = None;
             }
             ui.weak(size_label(doc.bytes().len()));
             if ui.button(tr(i18n::COPY)).clicked() {
@@ -244,7 +242,7 @@ impl ValueViewer {
             }
         }
         let menu_row = self.menu_row;
-        response.context_menu(|ui| {
+        controls::context_menu(response, |ui| {
             if let Some(text) = &chosen_text
                 && ui.button(tr(i18n::COPY_SELECTION)).clicked()
             {
@@ -380,12 +378,18 @@ mod tests {
         let id = Id::unique("value");
         let mut h = Harness::builder()
             .with_size(egui::vec2(500.0, 400.0))
-            .build_ui_state(|ui, viewer: &mut ValueViewer| viewer.show(ui, id), {
-                let mut viewer = ValueViewer::default();
-                viewer.set(doc);
-                viewer.view = Some(ValueView::Text);
-                viewer
-            });
+            .build_ui_state(
+                |ui, viewer: &mut ValueViewer| {
+                    crate::theme::install(ui.ctx());
+                    viewer.show(ui, id)
+                },
+                {
+                    let mut viewer = ValueViewer::default();
+                    viewer.set(doc);
+                    viewer.view = Some(ValueView::Text);
+                    viewer
+                },
+            );
         h.run_steps(2);
         h.drag_at(Pos2::new(140.0, 120.0));
         h.run_steps(2);

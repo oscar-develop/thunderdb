@@ -70,7 +70,7 @@ impl Perf {
                     .corner_radius(8.0)
                     .inner_margin(10.0)
                     .show(ui, |ui| {
-                        ui.strong(tr(i18n::PERF));
+                        ui.label(RichText::new(tr(i18n::PERF)).font(crate::theme::semibold(13.5)));
                         let mut text = format!(
                             "CPU/frame  {:5.2} ms\np99        {:5.2} ms\nmax        {:5.2} ms",
                             cpu.average, cpu.p99, cpu.max
@@ -80,7 +80,11 @@ impl Perf {
                             text += &format!("\nfps        {:5.0}", 1000.0 / interval.average);
                         }
                         ui.label(RichText::new(text).monospace());
-                        let toggle = ui.checkbox(&mut self.continuous, tr(i18n::PERF_CONTINUOUS));
+                        let toggle = crate::widgets::controls::toggle(
+                            ui,
+                            &mut self.continuous,
+                            tr(i18n::PERF_CONTINUOUS),
+                        );
                         if toggle.changed() {
                             self.reset();
                         }

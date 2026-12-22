@@ -28,6 +28,7 @@ use crate::registry::{AppCx, ConnStatus, ConnectionView, ModuleUi, Probe, spawn_
 use crate::theme::{palette, primary_button};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::console::{Console, LineAssist, LineKind, Suggestion};
+use crate::widgets::controls;
 
 pub struct RedisUi;
 
@@ -234,29 +235,29 @@ impl RedisView {
     fn bar(&mut self, ui: &mut Ui, info: &ServerInfo) {
         let p = palette(ui);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(info.to_string()).strong());
+            ui.label(RichText::new(info.to_string()).font(crate::theme::semibold(13.5)));
             let database = match self.section {
                 Section::Console => self.database,
                 _ => self.home,
             };
             ui.label(RichText::new(format!("db{database}")).color(p.muted));
             if self.read_only {
-                ui.label(RichText::new(tr(i18n::READ_ONLY)).color(p.accent_ink));
+                controls::pill(ui, tr(i18n::READ_ONLY), p.accent_ink);
             }
             ui.separator();
-            for (section, name) in [
-                (Section::Keys, i18n::KEYS_TAB),
-                (Section::Console, i18n::CONSOLE),
-                (Section::Server, i18n::SERVER),
-                (Section::PubSub, i18n::PUBSUB),
-            ] {
-                let tab = ui.selectable_value(&mut self.section, section, tr(name));
-                if tab.clicked() && section == Section::Console {
-                    self.console.focus();
-                }
+            let sections = [
+                (Section::Keys, tr(i18n::KEYS_TAB)),
+                (Section::Console, tr(i18n::CONSOLE)),
+                (Section::Server, tr(i18n::SERVER)),
+                (Section::PubSub, tr(i18n::PUBSUB)),
+            ];
+            if controls::segmented(ui, "redis-section", &mut self.section, &sections)
+                && self.section == Section::Console
+            {
+                self.console.focus();
             }
             if self.in_transaction {
-                ui.label(RichText::new(tr(i18n::TRANSACTION_OPEN)).color(p.accent_ink));
+                controls::pill(ui, tr(i18n::TRANSACTION_OPEN), p.accent_ink);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(running) = &self.running {

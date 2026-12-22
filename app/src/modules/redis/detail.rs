@@ -414,7 +414,7 @@ impl DetailView {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = icons::icon_button(ui, &icons::CLOSE, tr(i18n::CLOSE)).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let name = RichText::new(display(key)).strong();
+                    let name = RichText::new(display(key)).font(crate::theme::semibold(13.5));
                     ui.add(Label::new(name).truncate());
                 });
             });
@@ -919,6 +919,7 @@ mod tests {
             .with_size(vec2(700.0, 800.0))
             .build_ui_state(
                 |ui, (view, link): &mut State| {
+                    crate::theme::install(ui.ctx());
                     if view.is_open() {
                         view.ui(ui, link);
                     }

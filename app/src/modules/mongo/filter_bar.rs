@@ -13,6 +13,7 @@ use thunderdb_mongo::filter::{self, Class, Condition, Filter, Op};
 use crate::i18n::{self, tr};
 use crate::widgets::choice::Choice;
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::icons;
 use crate::widgets::wrap;
 
@@ -260,8 +261,8 @@ impl VisualFilter {
             // One piece, so a row that wraps never splits it.
             wrap::together(ui, "match", |ui| {
                 ui.label(tr(i18n::MATCH));
-                ui.radio_value(&mut self.draft.any, false, tr(i18n::MATCH_ALL));
-                ui.radio_value(&mut self.draft.any, true, tr(i18n::MATCH_ANY));
+                let kinds = [(false, tr(i18n::MATCH_ALL)), (true, tr(i18n::MATCH_ANY))];
+                controls::segmented(ui, "any", &mut self.draft.any, &kinds);
             });
         }
         if ui
@@ -292,13 +293,15 @@ fn condition_row(
     fields: &[String],
     classes: &HashMap<String, Class>,
 ) -> bool {
-    let shown = if condition.field.is_empty() {
-        RichText::new(tr(i18n::MG_FIELD)).weak()
+    let unset = condition.field.is_empty();
+    let shown = if unset {
+        tr(i18n::MG_FIELD)
     } else {
-        RichText::new(condition.field.as_str())
+        condition.field.as_str()
     };
     let current = fields.iter().position(|field| *field == condition.field);
     let (response, picked) = Choice::new(("mg-filter-field", tab, index), shown)
+        .faint(unset)
         .width(170.0)
         .empty(tr(i18n::MG_NO_FIELDS))
         .show(ui, fields, current);
@@ -339,7 +342,7 @@ fn condition_row(
         enter |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     };
     match condition.op.values() {
-        // The space of the value is kept, so the ✕ of every row lines up.
+        // The space of the value is kept, so the cross of every row lines up.
         0 => {
             ui.add_visible(
                 false,

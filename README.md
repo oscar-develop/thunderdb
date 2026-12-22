@@ -164,7 +164,9 @@ is remembered, and a right click on a cell filters by its value or excludes it.
 or table more than once to compare.
 
 **Connections.** The sidebar lists them by kind or all together. Mark the ones you use most as favorites to keep them in
-their own group at the top, and drag them to put them in any order.
+their own group at the top, keep the rest in folders that collapse one by one or all at once, and drag them to put them
+in any order or in another folder. Choose several with their box, Ctrl+Click or Shift+Click to open, move or delete them
+together.
 
 **Safe by default**
 

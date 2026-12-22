@@ -4,6 +4,7 @@
 use eframe::egui::{Button, RichText, ScrollArea, TextEdit, Ui};
 use thunderdb_core::layout::Layout;
 
+use super::controls;
 use super::icons;
 use crate::i18n::{self, tr};
 use crate::theme::{self, palette};
@@ -46,7 +47,7 @@ pub fn menu_with(
     } else {
         format!("{} ({})", tr(i18n::HISTORY), favorites.len())
     };
-    ui.menu_button(label, |ui| {
+    controls::menu_button(ui, &label, |ui| {
         let p = palette(ui);
         ui.set_max_width(560.0);
         ui.set_min_width(360.0);
@@ -75,7 +76,7 @@ pub fn menu_with(
         ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
             ui.label(
                 RichText::new(tr(i18n::FAVORITES))
-                    .strong()
+                    .font(theme::semibold(13.0))
                     .color(p.accent_ink),
             );
             if favorites.is_empty() {
@@ -110,7 +111,7 @@ pub fn menu_with(
                 });
             }
             ui.add_space(6.0);
-            ui.label(RichText::new(tr(i18n::RECENT)).strong());
+            ui.label(RichText::new(tr(i18n::RECENT)).font(crate::theme::semibold(13.5)));
             let recent: Vec<String> = recent.unwrap_or_else(|| {
                 layout
                     .recent

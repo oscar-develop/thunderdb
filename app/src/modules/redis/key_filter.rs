@@ -174,7 +174,7 @@ impl KeyFilterBar {
         pick(
             ui,
             "redis-key-type",
-            90.0,
+            118.0,
             &mut self.filter.kind,
             &kinds,
             kind_label,

@@ -17,6 +17,7 @@ use thunderdb_redis::session::RedisCmd;
 use super::keys::Link;
 use crate::i18n::{self, number, tr};
 use crate::theme::palette;
+use crate::widgets::controls;
 use crate::widgets::icons;
 use crate::widgets::table::{Cell, CellKind, Column, TableSource, TableState};
 use crate::widgets::value_view::ValueViewer;
@@ -191,7 +192,7 @@ impl PubSubView {
                     self.dropped = 0;
                     self.table.list.selected = None;
                 }
-                ui.checkbox(&mut self.follow, tr(i18n::FOLLOW));
+                controls::toggle(ui, &mut self.follow, tr(i18n::FOLLOW));
                 ui.weak(number(self.log.messages.len()));
                 if self.dropped > 0 {
                     let text = format!("{} {}", number(self.dropped as usize), tr(i18n::DROPPED));
@@ -368,7 +369,10 @@ mod tests {
         let mut h = Harness::builder()
             .with_size(vec2(1000.0, 800.0))
             .build_ui_state(
-                |ui, (view, link): &mut (PubSubView, Link)| view.ui(ui, link),
+                |ui, (view, link): &mut (PubSubView, Link)| {
+                    crate::theme::install(ui.ctx());
+                    view.ui(ui, link)
+                },
                 (view, link),
             );
         h.run_steps(5);

@@ -3,6 +3,7 @@
 use eframe::egui::{Align2, Area, Context, Frame, Id, Margin, RichText, Stroke, Ui, vec2};
 use thunderdb_core::UiError;
 
+use super::controls;
 use super::icons;
 use crate::i18n::{self, tr};
 use crate::theme::palette;
@@ -49,21 +50,25 @@ fn card(ui: &mut Ui, e: &UiError) -> bool {
     let p = palette(ui);
     Frame::new()
         .fill(p.raised)
-        .stroke(Stroke::new(1.0, p.error))
-        .corner_radius(8.0)
-        .inner_margin(Margin::symmetric(12, 10))
+        .stroke(Stroke::new(1.0, p.error.gamma_multiply(0.7)))
+        .corner_radius(crate::theme::RADIUS_CARD)
+        .shadow(ui.visuals().popup_shadow)
+        .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width() - 34.0);
 
-                    ui.label(RichText::new(tr(e.title)).strong());
+                    ui.label(RichText::new(tr(e.title)).font(crate::theme::semibold(13.5)));
                     ui.label(&e.detail);
                     if let Some(hint) = &e.hint {
                         ui.weak(hint);
                     }
-                    if ui.small_button(tr(i18n::COPY_ERROR)).clicked() {
+                    if ui
+                        .add(controls::small_button(tr(i18n::COPY_ERROR)))
+                        .clicked()
+                    {
                         ui.ctx().copy_text(format!("{}: {}", tr(e.title), e.detail));
                     }
                 });

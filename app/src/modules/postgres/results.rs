@@ -219,7 +219,7 @@ impl CellViewer {
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.title).strong());
+                    ui.label(RichText::new(&self.title).font(crate::theme::semibold(13.5)));
                     ui.weak(&self.detail);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = ui.button(tr(i18n::CLOSE)).clicked();
@@ -275,7 +275,11 @@ fn plan_node(ui: &mut Ui, id: Id, node: &PlanNode, slowest: f64) {
     let state =
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
     let header = state.show_header(ui, |ui| {
-        ui.label(RichText::new(&node.title).strong().font(theme::mono()));
+        ui.label(
+            RichText::new(&node.title)
+                .font(crate::theme::semibold(13.5))
+                .font(theme::mono()),
+        );
         ui.add_space(8.0);
         let mut facts = vec![format!(
             "{} {}",

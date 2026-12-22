@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use eframe::egui::{
-    Align, Align2, ComboBox, CornerRadius, Grid, Id, Layout, Margin, Rect, RichText, ScrollArea,
-    Sense, Spinner, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, Align2, CornerRadius, Grid, Id, Layout, Margin, Rect, RichText, ScrollArea, Sense,
+    Spinner, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use thunderdb_core::UiError;
 use thunderdb_mongo::admin::{
@@ -22,6 +22,7 @@ use super::query_bar::{self, Assist};
 use crate::i18n::{self, number, tr};
 use crate::theme::{self, dialog, palette};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::editor::{CodeEditor, highlight_json};
 use crate::widgets::icons;
 
@@ -629,27 +630,15 @@ impl AdminPanel {
         ui.horizontal(|ui| {
             ui.label(tr(i18n::MG_VALIDATION_ACTION));
             ui.add_enabled_ui(can_write, |ui| {
-                ComboBox::from_id_salt(("mg-val-action", self.tab))
-                    .selected_text(&self.action)
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        for value in ["error", "warn"] {
-                            ui.selectable_value(&mut self.action, value.to_owned(), value);
-                        }
-                    });
+                let actions = ["error", "warn"].map(|v| (v.to_owned(), v));
+                controls::segmented(ui, "mg-val-action", &mut self.action, &actions);
             });
             query_bar::info(ui, tr(i18n::MG_VALIDATION_ACTION_HELP));
             ui.add_space(10.0);
             ui.label(tr(i18n::MG_VALIDATION_LEVEL));
             ui.add_enabled_ui(can_write, |ui| {
-                ComboBox::from_id_salt(("mg-val-level", self.tab))
-                    .selected_text(&self.level)
-                    .width(100.0)
-                    .show_ui(ui, |ui| {
-                        for value in ["strict", "moderate", "off"] {
-                            ui.selectable_value(&mut self.level, value.to_owned(), value);
-                        }
-                    });
+                let levels = ["strict", "moderate", "off"].map(|v| (v.to_owned(), v));
+                controls::segmented(ui, "mg-val-level", &mut self.level, &levels);
             });
             query_bar::info(ui, tr(i18n::MG_VALIDATION_LEVEL_HELP));
             self.busy(ui);
@@ -818,13 +807,13 @@ impl AdminPanel {
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut new.unique, "unique");
+                controls::check(ui, &mut new.unique, "unique");
                 query_bar::info(ui, tr(i18n::MG_INDEX_UNIQUE_HELP));
                 ui.add_space(8.0);
-                ui.checkbox(&mut new.sparse, "sparse");
+                controls::check(ui, &mut new.sparse, "sparse");
                 query_bar::info(ui, tr(i18n::MG_INDEX_SPARSE_HELP));
                 ui.add_space(8.0);
-                ui.checkbox(&mut new.hidden, "hidden");
+                controls::check(ui, &mut new.hidden, "hidden");
                 query_bar::info(ui, tr(i18n::MG_INDEX_HIDDEN_HELP));
             });
             ui.add_space(4.0);

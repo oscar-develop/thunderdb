@@ -23,6 +23,7 @@ use crate::registry::{AppCx, ConnStatus, ConnectionView, ModuleUi};
 use crate::theme::{self, palette};
 use crate::widgets::confirm::Confirm;
 use crate::widgets::console::{Console, LineKind};
+use crate::widgets::controls;
 use crate::widgets::editor::{CodeEditor, highlight_json};
 use crate::widgets::list::{ListSpec, ListState, paint_line};
 use crate::widgets::table::{Cell, CellKind, Column, Sort, TableEvent, TableSource, TableState};
@@ -451,9 +452,8 @@ impl ConnectionView for Gallery {
             .frame(Frame::new().inner_margin(6.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (scene, name) in SCENES {
-                        ui.selectable_value(&mut self.scene, scene, name);
-                    }
+                    let scenes = SCENES.map(|(scene, name)| (scene, name));
+                    controls::segmented(ui, "scene", &mut self.scene, &scenes);
                     ui.separator();
                     if ui.button("Dangerous action…").clicked() {
                         self.confirm = Some(

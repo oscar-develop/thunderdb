@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    Align, Button, Color32, ComboBox, Context, DragValue, Grid, Id, Key, Layout, Popup, RichText,
-    ScrollArea, TextEdit, Ui,
+    Align, Button, Color32, Context, DragValue, Grid, Id, Key, Layout, Popup, RichText, TextEdit,
+    Ui,
 };
 use serde_json::Value;
 use thunderdb_core::module::{Field, FieldError, FieldKind, Module, ProfileSchema, Section};
@@ -12,7 +12,8 @@ use thunderdb_core::secrets::Secret;
 use thunderdb_core::{Profile, UiError};
 
 use crate::i18n::{self, tr};
-use crate::theme::{dialog, palette, primary_button};
+use crate::theme::{dialog, dialog_scroll, palette, primary_button};
+use crate::widgets::controls;
 
 const NAME: &str = "name";
 const WIDTH: f32 = 290.0;
@@ -97,10 +98,13 @@ impl ProfileForm {
                 i18n::EDIT_CONNECTION
             }));
             ui.add_space(6.0);
-            let max_height = ctx.content_rect().height() - 190.0;
-            ScrollArea::vertical()
-                .max_height(max_height.max(120.0))
-                .show(ui, |ui| self.fields(ui));
+            // The result of the test goes under the fields, which leave it room.
+            let rest = if matches!(self.test, Test::None) {
+                180.0
+            } else {
+                260.0
+            };
+            dialog_scroll(ctx, rest).show(ui, |ui| self.fields(ui));
             self.test_result(ui);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -296,26 +300,20 @@ fn plain_field(ui: &mut Ui, field: &'static Field, value: &mut Value, label: Id)
         }
         FieldKind::Bool { .. } => {
             if let Value::Bool(on) = value {
-                ui.checkbox(on, tr(field.label));
+                controls::toggle(ui, on, tr(field.label));
             }
         }
         FieldKind::Choice { options, .. } => {
             let current = value.as_str().unwrap_or_default().to_owned();
-            let name = options
+            let items: Vec<(String, &str)> = options
                 .iter()
-                .find(|(id, _)| *id == current)
-                .map_or("", |(_, text)| tr(*text));
-            let combo = ComboBox::from_id_salt(field.key)
-                .width(WIDTH)
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    for (id, text) in *options {
-                        if ui.selectable_label(current == *id, tr(*text)).clicked() {
-                            *value = (*id).into();
-                        }
-                    }
-                });
-            combo.response.labelled_by(label);
+                .map(|(id, text)| ((*id).to_owned(), tr(*text)))
+                .collect();
+            let mut chosen = current;
+            let combo = controls::select(ui, field.key, Some(WIDTH), &mut chosen, &items);
+            if combo.labelled_by(label).changed() {
+                *value = chosen.into();
+            }
         }
         FieldKind::Secret => {}
     }

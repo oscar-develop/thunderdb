@@ -332,6 +332,7 @@ mod tests {
             config: Config::new(),
             secrets: Default::default(),
             favorite: false,
+            folder: String::new(),
         }
     }
 

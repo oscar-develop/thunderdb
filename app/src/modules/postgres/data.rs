@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Button, ComboBox, Frame, Id, Key, Label, Layout, Margin, Panel, RichText, Role, Spinner,
-    TextEdit, Ui, WidgetInfo,
+    Align, Button, Frame, Id, Key, Label, Layout, Margin, Panel, RichText, Role, Spinner, TextEdit,
+    Ui, WidgetInfo,
 };
 use serde::{Deserialize, Serialize};
 use thunderdb_core::UiError;
@@ -27,12 +27,15 @@ use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
 use crate::widgets::choice;
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::icons;
 use crate::widgets::table::{
     Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
 };
 use crate::widgets::wrap;
 
+/// The buttons that turn the page.
+const PAGER: eframe::egui::Vec2 = eframe::egui::vec2(28.0, theme::CONTROL);
 const PAGE_SIZES: [usize; 4] = [100, 500, 1_000, 5_000];
 /// How long typing must stop before the search runs.
 const SEARCH_DELAY: Duration = Duration::from_millis(300);
@@ -694,7 +697,7 @@ impl DataTab {
         let idle = self.running.is_none() && matches!(self.conn, Conn::Ready);
         let can_query = self.can_query();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&self.title).strong());
+            ui.label(RichText::new(&self.title).font(crate::theme::semibold(13.5)));
             ui.weak(&self.database);
             ui.separator();
             self.search_box(ui);
@@ -809,12 +812,12 @@ impl DataTab {
             Meta::Ready(meta) => !filter::search_columns(meta).is_empty(),
             _ => false,
         };
-        let field = ui.add_enabled(
-            searchable,
-            TextEdit::singleline(&mut self.search)
-                .hint_text(tr(i18n::SEARCH_TEXT_HINT))
-                .desired_width(230.0),
-        );
+        let field = ui
+            .add_enabled_ui(searchable, |ui| {
+                let hint = tr(i18n::SEARCH_TEXT_HINT);
+                controls::search_field(ui, &mut self.search, hint, 250.0)
+            })
+            .inner;
         field.widget_info(|| {
             WidgetInfo::labeled(Role::TextInput, searchable, tr(i18n::SEARCH_TEXT_HINT))
         });
@@ -824,15 +827,15 @@ impl DataTab {
             field.on_disabled_hover_text(tr(i18n::NO_TEXT_COLUMNS))
         };
         if field.changed() {
-            self.search_due = Some(Instant::now() + SEARCH_DELAY);
+            // Emptied, everything is back at once.
+            let wait = if self.search.is_empty() {
+                Duration::ZERO
+            } else {
+                SEARCH_DELAY
+            };
+            self.search_due = Some(Instant::now() + wait);
         }
         if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            self.search_due = Some(Instant::now());
-        }
-        if !self.search.is_empty()
-            && icons::icon_button(ui, &icons::CLOSE, tr(i18n::CLEAR_SEARCH)).clicked()
-        {
-            self.search.clear();
             self.search_due = Some(Instant::now());
         }
     }
@@ -983,8 +986,8 @@ impl DataTab {
             if draft.conditions.len() > 1 {
                 wrap::together(ui, "match", |ui| {
                     ui.label(tr(i18n::MATCH));
-                    ui.radio_value(&mut draft.any, false, tr(i18n::MATCH_ALL));
-                    ui.radio_value(&mut draft.any, true, tr(i18n::MATCH_ANY));
+                    let kinds = [(false, tr(i18n::MATCH_ALL)), (true, tr(i18n::MATCH_ANY))];
+                    controls::segmented(ui, "any", &mut draft.any, &kinds);
                 });
             }
             if !draft.conditions.is_empty() {
@@ -1064,7 +1067,7 @@ impl DataTab {
             enter |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         };
         match condition.op.values() {
-            // The space of the value is kept, so the ✕ of every row lines up.
+            // The space of the value is kept, so the cross of every row lines up.
             0 => {
                 ui.add_visible(
                     false,
@@ -1148,7 +1151,10 @@ impl DataTab {
         ui.horizontal(|ui| {
             let first = self.query.page * self.query.page_size;
             if ui
-                .add_enabled(idle && self.query.page > 0, Button::new("<"))
+                .add_enabled(
+                    idle && self.query.page > 0,
+                    Button::new("<").min_size(PAGER),
+                )
                 .on_hover_text(tr(i18n::PREVIOUS_PAGE))
                 .clicked()
             {
@@ -1161,7 +1167,7 @@ impl DataTab {
                 number(first + self.rows.len())
             ));
             if ui
-                .add_enabled(idle && self.has_next, Button::new(">"))
+                .add_enabled(idle && self.has_next, Button::new(">").min_size(PAGER))
                 .on_hover_text(tr(i18n::NEXT_PAGE))
                 .clicked()
             {
@@ -1169,13 +1175,13 @@ impl DataTab {
                 self.request_page(link);
             }
             let mut size = self.query.page_size;
-            ComboBox::from_id_salt(("pg-page-size", self.id))
-                .selected_text(format!("{} / {}", number(size), tr(i18n::PAGE)))
-                .show_ui(ui, |ui| {
-                    for option in PAGE_SIZES.iter().copied().filter(|s| *s < self.row_limit) {
-                        ui.selectable_value(&mut size, option, number(option));
-                    }
-                });
+            let sizes: Vec<(usize, String)> = PAGE_SIZES
+                .iter()
+                .copied()
+                .filter(|s| *s < self.row_limit || *s == size)
+                .map(|n| (n, format!("{} / {}", number(n), tr(i18n::PAGE))))
+                .collect();
+            controls::select(ui, "pg-page-size", None, &mut size, &sizes);
             if size != self.query.page_size && idle {
                 self.query.page_size = size;
                 self.query.page = 0;
@@ -1494,15 +1500,13 @@ impl DataTab {
             ui.set_width(460.0);
             ui.heading(&name);
             ui.horizontal(|ui| {
-                ui.radio_value(&mut editing.choice, Choice::Text, tr(i18n::TEXT));
-                ui.radio_value(&mut editing.choice, Choice::Null, "NULL");
-                if new_row {
-                    ui.radio_value(
-                        &mut editing.choice,
-                        Choice::Default,
-                        tr(i18n::DEFAULT_VALUE),
-                    );
-                }
+                let choices = [
+                    (Choice::Text, tr(i18n::TEXT)),
+                    (Choice::Null, "NULL"),
+                    (Choice::Default, tr(i18n::DEFAULT_VALUE)),
+                ];
+                let shown = if new_row { &choices[..] } else { &choices[..2] };
+                controls::segmented(ui, "kind", &mut editing.choice, shown);
             });
             ui.add_enabled(
                 editing.choice == Choice::Text,
@@ -1824,6 +1828,7 @@ mod tests {
             .with_size(eframe::egui::vec2(1000.0, 500.0))
             .build_ui_state(
                 |ui, (tab, link, cx): &mut State| {
+                    crate::theme::install(ui.ctx());
                     tab.ui(ui, link, cx);
                 },
                 (tab, ui_link, cx),

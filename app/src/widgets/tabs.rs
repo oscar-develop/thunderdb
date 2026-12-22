@@ -7,12 +7,13 @@ use eframe::egui::{
 };
 use thunderdb_core::module::Icon;
 
+use super::controls;
 use super::icons;
 use super::list::line_job;
 use crate::i18n::{self, tr};
 use crate::theme::{self, palette};
 
-const HEIGHT: f32 = 36.0;
+const HEIGHT: f32 = 40.0;
 const MAX_TITLE: f32 = 200.0;
 /// Gap between tabs.
 const GAP: f32 = 2.0;
@@ -148,8 +149,8 @@ fn one(
     let hovered = response.contains_pointer();
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), rect.max);
     let corners = CornerRadius {
-        nw: 7,
-        ne: 7,
+        nw: 9,
+        ne: 9,
         sw: 0,
         se: 0,
     };
@@ -157,12 +158,20 @@ fn one(
     let painter = ui.painter();
     if selected {
         painter.rect_filled(body, corners, p.bg);
-        // The whole rounded border, in the brand colour, marks the open tab.
         painter.rect_stroke(
             body,
             corners,
-            Stroke::new(0.75, p.accent.gamma_multiply(0.7)),
+            Stroke::new(1.0, p.line),
             eframe::egui::StrokeKind::Inside,
+        );
+        // A line on top, in the brand colour, marks the open tab.
+        painter.rect_filled(
+            Rect::from_min_size(
+                pos2(body.left() + 8.0, body.top()),
+                vec2(body.width() - 16.0, 2.5),
+            ),
+            1.25,
+            p.accent,
         );
         // No bottom border: the tab joins its content.
         painter.rect_filled(
@@ -181,7 +190,8 @@ fn one(
     let y = body.center().y;
     if let Some(icon) = &tab.icon {
         let at = Rect::from_min_size(pos2(x, y - 8.0), vec2(16.0, 16.0));
-        icons::paint(painter, at, icon, color);
+        let tint = if selected { p.accent_ink } else { color };
+        icons::paint(painter, at, icon, tint);
         x += lead;
     }
     let title_y = match &sub {
@@ -211,7 +221,7 @@ fn one(
         icons::paint(ui.painter(), close.shrink(3.0), &icons::CLOSE, p.muted);
     }
     let mut menu = None;
-    response.context_menu(|ui| {
+    controls::context_menu(&response, |ui| {
         if tab.duplicable && ui.button(tr(i18n::DUPLICATE)).clicked() {
             menu = Some(TabEvent::Duplicate(index));
         }

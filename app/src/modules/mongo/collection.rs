@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Button, ComboBox, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, RichText,
-    Role, ScrollArea, Spinner, Ui, WidgetInfo,
+    Align, Button, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, RichText, Role,
+    ScrollArea, Spinner, Ui, WidgetInfo,
 };
 use thunderdb_core::UiError;
 use thunderdb_core::value::ValueDoc;
@@ -26,7 +26,9 @@ use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::editor::{CodeEditor, highlight_json};
+use crate::widgets::icons;
 use crate::widgets::saved::{self, Pick};
 use crate::widgets::table::{
     Cell, CellKind, Column, MenuItem, Sort, TableEvent, TableSource, TableState,
@@ -37,6 +39,8 @@ use thunderdb_core::layout::Layout as Prefs;
 use thunderdb_mongo::complete::STAGES;
 use thunderdb_mongo::complete::Target;
 
+/// The buttons that turn the page.
+const PAGER: eframe::egui::Vec2 = eframe::egui::vec2(28.0, theme::CONTROL);
 const PAGE_SIZES: [usize; 5] = [20, 50, 100, 500, 1_000];
 
 /// Entries of the menus of a cell and of a header.
@@ -567,7 +571,11 @@ impl CollectionTab {
             Panel::bottom("mg-collection-error")
                 .frame(Frame::new().inner_margin(Margin::same(10)))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(tr(error.title)).color(p.error).strong());
+                    ui.label(
+                        RichText::new(tr(error.title))
+                            .font(crate::theme::semibold(13.5))
+                            .color(p.error),
+                    );
                     ui.label(RichText::new(&error.detail).font(theme::mono()));
                 });
         }
@@ -583,36 +591,30 @@ impl CollectionTab {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{}.", self.database)).weak());
             ui.add_space(-ui.spacing().item_spacing.x);
-            ui.label(RichText::new(&self.collection).strong());
+            ui.label(RichText::new(&self.collection).font(crate::theme::semibold(13.5)));
             if self.view {
                 ui.weak(tr(i18n::MG_VIEW_READONLY));
             }
             ui.separator();
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (mode, label) in [
-                (Mode::Find, i18n::MG_FIND),
-                (Mode::Aggregate, i18n::MG_AGGREGATE),
-                (Mode::Schema, i18n::MG_SCHEMA),
-                (Mode::Indexes, i18n::MG_INDEXES),
-                (Mode::Validation, i18n::MG_VALIDATION),
-            ] {
-                ui.selectable_value(&mut self.mode, mode, tr(label))
-                    .on_hover_text(tr(i18n::MG_SECTION_HELP));
-            }
+            let modes = [
+                (Mode::Find, tr(i18n::MG_FIND)),
+                (Mode::Aggregate, tr(i18n::MG_AGGREGATE)),
+                (Mode::Schema, tr(i18n::MG_SCHEMA)),
+                (Mode::Indexes, tr(i18n::MG_INDEXES)),
+                (Mode::Validation, tr(i18n::MG_VALIDATION)),
+            ];
+            let help = tr(i18n::MG_SECTION_HELP);
+            controls::segmented_with(ui, "mg-mode", &mut self.mode, &modes, help);
             ui.spacing_mut().item_spacing.x = 8.0;
             if !self.mode.documents() {
                 return;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for view in DocView::ALL.into_iter().rev() {
-                    let response = ui
-                        .selectable_label(self.doc_view == view, view.label())
-                        .on_hover_text(tr(i18n::MG_VIEW_HELP));
-                    if response.clicked() && self.doc_view != view {
-                        self.doc_view = view;
-                        self.view_changed = Some(view);
-                    }
+                let views = DocView::ALL.map(|view| (view, view.label()));
+                let help = tr(i18n::MG_VIEW_HELP);
+                if controls::segmented_with(ui, "mg-view", &mut self.doc_view, &views, help) {
+                    self.view_changed = Some(self.doc_view);
                 }
             });
         });
@@ -713,7 +715,7 @@ impl CollectionTab {
             }
             Mode::Aggregate => {
                 ui.horizontal(|ui| {
-                    ui.menu_button(tr(i18n::MG_ADD_STAGE), |ui| {
+                    controls::menu_button(ui, tr(i18n::MG_ADD_STAGE), |ui| {
                         ui.set_min_width(420.0);
                         ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                             for (stage, template, help) in STAGES {
@@ -757,7 +759,6 @@ impl CollectionTab {
                             }
                         });
                     })
-                    .response
                     .on_hover_text(tr(i18n::MG_ADD_STAGE_HELP));
                     run |= self.run_buttons(ui, link, layout, changed);
                 });
@@ -807,8 +808,7 @@ impl CollectionTab {
         } else {
             tr(i18n::MG_OPTIONS).to_owned()
         };
-        if ui
-            .selectable_label(self.options_open, options)
+        if controls::open_button(ui, &icons::SLIDERS, &options, self.options_open)
             .on_hover_text(tr(i18n::MG_OPTIONS_HELP))
             .clicked()
         {
@@ -845,7 +845,10 @@ impl CollectionTab {
                 link.send(MongoCmd::Cancel(self.id));
             }
             if ui
-                .add_enabled(idle, theme::primary_button(ui, tr(i18n::MG_RUN)))
+                .add_enabled_ui(idle, |ui| {
+                    controls::icon_text_button(ui, &icons::PLAY, tr(i18n::MG_RUN), true)
+                })
+                .inner
                 .on_hover_text("Ctrl+Intro")
                 .clicked()
             {
@@ -907,7 +910,7 @@ impl CollectionTab {
             let shown = self.page.as_ref().map_or(0, |pg| pg.docs.len());
             let more = self.page.as_ref().is_some_and(|pg| pg.more);
             if ui
-                .add_enabled(paging && self.skip > 0, Button::new("<"))
+                .add_enabled(paging && self.skip > 0, Button::new("<").min_size(PAGER))
                 .on_hover_text(tr(i18n::PREVIOUS_PAGE))
                 .clicked()
             {
@@ -921,7 +924,7 @@ impl CollectionTab {
                 number(first + shown)
             ));
             if ui
-                .add_enabled(paging && more, Button::new(">"))
+                .add_enabled(paging && more, Button::new(">").min_size(PAGER))
                 .on_hover_text(tr(i18n::NEXT_PAGE))
                 .clicked()
             {
@@ -929,13 +932,8 @@ impl CollectionTab {
                 self.load(link);
             }
             let mut size = self.page_size;
-            ComboBox::from_id_salt(("mg-page-size", self.id))
-                .selected_text(format!("{} / {}", number(size), tr(i18n::PAGE)))
-                .show_ui(ui, |ui| {
-                    for option in PAGE_SIZES {
-                        ui.selectable_value(&mut size, option, number(option));
-                    }
-                });
+            let sizes = PAGE_SIZES.map(|n| (n, format!("{} / {}", number(n), tr(i18n::PAGE))));
+            controls::select(ui, "mg-page-size", None, &mut size, &sizes);
             if size != self.page_size && paging {
                 self.page_size = size;
                 self.skip = 0;
@@ -1209,7 +1207,7 @@ impl CollectionTab {
                         .and_then(|d| d.get("_id"))
                         .map(docs::cell)
                         .unwrap_or_default();
-                    ui.label(RichText::new(format!("_id {id}")).strong());
+                    ui.label(RichText::new(format!("_id {id}")).font(crate::theme::semibold(13.5)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = ui.button(tr(i18n::CLOSE)).clicked();
                         if editable && document.as_ref().is_some_and(|d| d.contains_key("_id")) {
@@ -1270,7 +1268,8 @@ impl CollectionTab {
         let modal = dialog(ui.ctx(), "mg-edit-doc").show(ui.ctx(), |ui| {
             ui.set_width(560.0);
             ui.heading(title);
-            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            let height = theme::dialog_height(ui.ctx(), 220.0).min(420.0);
+            ScrollArea::vertical().max_height(height).show(ui, |ui| {
                 let out = editing
                     .editor
                     .show(ui, Id::unique(("mg-doc-editor", self.id)));

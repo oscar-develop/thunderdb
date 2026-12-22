@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, ComboBox, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Role, ScrollArea,
-    Spinner, Ui, WidgetInfo,
+    Align, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Role, ScrollArea, Spinner,
+    Ui, WidgetInfo,
 };
 use thunderdb_core::UiError;
 use thunderdb_core::history::History;
@@ -19,8 +19,11 @@ use thunderdb_mongo::session::{MongoCmd, READ_ONLY};
 use super::Link;
 use crate::i18n::{self, tr};
 use crate::theme::{self, palette};
+use crate::widgets::choice::Choice;
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::editor::{CodeEditor, highlight_json};
+use crate::widgets::icons;
 use crate::widgets::value_view::ValueViewer;
 
 pub struct ConsoleTab {
@@ -158,7 +161,10 @@ impl ConsoleTab {
                 ui.horizontal(|ui| {
                     let idle = self.running.is_none();
                     if ui
-                        .add_enabled(idle, theme::primary_button(ui, tr(i18n::MG_RUN)))
+                        .add_enabled_ui(idle, |ui| {
+                            controls::icon_text_button(ui, &icons::PLAY, tr(i18n::MG_RUN), true)
+                        })
+                        .inner
                         .on_hover_text("Ctrl+Intro")
                         .clicked()
                     {
@@ -167,17 +173,16 @@ impl ConsoleTab {
                     if self.running.is_some() && ui.button(tr(i18n::CANCEL)).clicked() {
                         link.send(MongoCmd::Cancel(self.id));
                     }
-                    ComboBox::from_id_salt(("mg-console-db", self.id))
-                        .selected_text(&self.database)
-                        .width(160.0)
-                        .show_ui(ui, |ui| {
-                            for database in databases {
-                                ui.selectable_value(&mut self.database, database.clone(), database);
-                            }
-                        })
-                        .response
-                        .on_hover_text(tr(i18n::DATABASE));
-                    ui.menu_button(tr(i18n::HISTORY), |ui| {
+                    let current = databases.iter().position(|d| *d == self.database);
+                    let (combo, picked) = Choice::new("mg-console-db", self.database.as_str())
+                        .icon(&icons::DATABASE)
+                        .width(180.0)
+                        .show(ui, databases, current);
+                    combo.on_hover_text(tr(i18n::DATABASE));
+                    if let Some(database) = picked.and_then(|i| databases.get(i)) {
+                        self.database.clone_from(database);
+                    }
+                    controls::menu_button(ui, tr(i18n::HISTORY), |ui| {
                         ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                             ui.set_max_width(520.0);
                             if history.is_empty() {
@@ -194,7 +199,7 @@ impl ConsoleTab {
                         });
                     });
                     if self.read_only {
-                        ui.label(RichText::new(tr(i18n::READ_ONLY)).color(p.accent_ink));
+                        controls::pill(ui, tr(i18n::READ_ONLY), p.accent_ink);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some((_, since)) = self.running {
@@ -241,7 +246,11 @@ impl ConsoleTab {
         }
         if let Some(error) = &self.error {
             Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
-                ui.label(RichText::new(tr(error.title)).color(p.error).strong());
+                ui.label(
+                    RichText::new(tr(error.title))
+                        .font(crate::theme::semibold(13.5))
+                        .color(p.error),
+                );
                 ui.label(RichText::new(&error.detail).font(theme::mono()));
             });
             return ran;

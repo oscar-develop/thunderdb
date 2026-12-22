@@ -31,6 +31,7 @@ use crate::i18n::{self, tr};
 use crate::registry::{AppCx, ConnStatus, ConnectionView, ModuleUi, Probe, spawn_probe};
 use crate::theme::{palette, primary_button};
 use crate::widgets::confirm::Confirm;
+use crate::widgets::controls;
 use crate::widgets::icons;
 use crate::widgets::tabs::{Tab, TabEvent, move_tab, tabs};
 
@@ -348,10 +349,10 @@ impl PostgresView {
     fn bar(&self, ui: &mut Ui, info: &ServerInfo) {
         let p = palette(ui);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(info.to_string()).strong());
+            ui.label(RichText::new(info.to_string()).font(crate::theme::semibold(13.5)));
             ui.label(RichText::new(format!("{}@{}", info.user, self.home)).color(p.muted));
             if self.read_only {
-                ui.label(RichText::new(tr(i18n::READ_ONLY)).color(p.accent_ink));
+                controls::pill(ui, tr(i18n::READ_ONLY), p.accent_ink);
             }
         });
     }
@@ -365,7 +366,7 @@ impl PostgresView {
         let mut action = None;
         Panel::left("pg-explorer")
             .resizable(true)
-            .default_size(280.0)
+            .default_size(320.0)
             .size_range(180.0..=(width - 320.0).max(180.0))
             .frame(Frame::new())
             .show(ui, |ui| {
@@ -453,10 +454,9 @@ impl PostgresView {
         }
         self.closing_dialog(ui);
         if self.tabs.get(self.active).is_none() {
+            let (title, hint) = (tr(i18n::NO_QUERY_TABS), tr(i18n::OPEN_DATA_HINT));
+            controls::empty_state(ui, &icons::TERMINAL, title, hint);
             ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.label(tr(i18n::OPEN_DATA_HINT));
-                ui.weak(tr(i18n::NO_QUERY_TABS));
                 ui.add_space(8.0);
                 if ui.add(primary_button(ui, tr(i18n::NEW_QUERY))).clicked() {
                     new_tab = true;
@@ -759,6 +759,7 @@ mod tests {
             .with_size(vec2(1280.0, 900.0))
             .build_ui_state(
                 |ui, v: &mut PostgresView| {
+                    crate::theme::install(ui.ctx());
                     while v.poll(Duration::from_millis(5)) {}
                     ConnectionView::ui(v, ui);
                 },

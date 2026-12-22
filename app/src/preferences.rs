@@ -17,6 +17,11 @@ use crate::i18n::{self, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, Palette, palette, primary_button};
 use crate::update::{self, Checked, Install, Progress, Release};
+use crate::widgets::controls;
+use crate::widgets::icons;
+
+/// Width of the list of sections.
+const NAV: f32 = 190.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
@@ -162,32 +167,44 @@ impl Preferences {
     ) {
         ScrollArea::vertical()
             .id_salt("settings-page")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 Frame::new()
-                    .inner_margin(Margin::symmetric(36, 26))
+                    .inner_margin(Margin::symmetric(32, 26))
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width().min(760.0));
-                        ui.label(RichText::new(tr(i18n::SETTINGS)).size(22.0).strong());
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            for (section, name) in [
-                                (Section::General, i18n::GENERAL),
-                                (Section::Appearance, i18n::APPEARANCE),
-                                (Section::About, i18n::ABOUT),
-                            ] {
-                                ui.selectable_value(&mut self.section, section, tr(name));
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.separator();
+                        ui.label(RichText::new(tr(i18n::SETTINGS)).font(theme::semibold(24.0)));
                         ui.add_space(16.0);
-                        match self.section {
-                            Section::General => general(ui, settings),
-                            Section::Appearance => appearance(ui, settings),
-                            Section::About => self.about(ui, logo, cx, close_app),
-                        }
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(NAV);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                self.navigation(ui);
+                            });
+                            ui.add_space(22.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width().min(720.0));
+                                match self.section {
+                                    Section::General => general(ui, settings),
+                                    Section::Appearance => appearance(ui, settings),
+                                    Section::About => self.about(ui, logo, cx, close_app),
+                                }
+                            });
+                        });
                     });
             });
+    }
+
+    /// The sections, down the left side.
+    fn navigation(&mut self, ui: &mut Ui) {
+        for (section, icon, name) in [
+            (Section::General, &icons::SLIDERS, i18n::GENERAL),
+            (Section::Appearance, &icons::SUN, i18n::APPEARANCE),
+            (Section::About, &icons::INFO, i18n::ABOUT),
+        ] {
+            if controls::nav_item(ui, icon, tr(name), self.section == section).clicked() {
+                self.section = section;
+            }
+        }
     }
 
     fn about(
@@ -205,7 +222,7 @@ impl Preferences {
             }
             ui.vertical(|ui| {
                 ui.add_space(4.0);
-                ui.label(RichText::new("ThunderDB").size(22.0).strong());
+                ui.label(RichText::new("ThunderDB").font(theme::semibold(22.0)));
                 ui.label(
                     RichText::new(format!("{} {}", tr(i18n::VERSION), update::current()))
                         .color(p.muted),
@@ -214,15 +231,7 @@ impl Preferences {
             });
         });
         ui.add_space(18.0);
-        Frame::new()
-            .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.line))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::same(14))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                self.updates_ui(ui, cx, close_app);
-            });
+        controls::card(ui, |ui| self.updates_ui(ui, cx, close_app));
         ui.add_space(18.0);
         for (text, url) in [
             (tr(i18n::OPEN_GITHUB), update::REPO_URL.to_owned()),
@@ -250,7 +259,7 @@ impl Preferences {
         let p = palette(ui);
         let mut check = false;
         let mut install = None;
-        ui.label(RichText::new(tr(i18n::UPDATES)).strong());
+        ui.label(RichText::new(tr(i18n::UPDATES)).font(theme::semibold(13.5)));
         ui.add_space(6.0);
         match &self.updates {
             Updates::Idle => {
@@ -267,7 +276,7 @@ impl Preferences {
                 });
             }
             Updates::UpToDate => {
-                ui.label(RichText::new(format!("✓ {}", tr(i18n::UP_TO_DATE))).color(p.ok));
+                ui.label(RichText::new(tr(i18n::UP_TO_DATE)).color(p.ok));
             }
             Updates::Failed(e) => {
                 ui.label(RichText::new(tr(i18n::CHECK_FAILED)).color(p.error));
@@ -317,7 +326,10 @@ impl Preferences {
     }
 
     fn available_ui(&self, ui: &mut Ui, release: &Release, install: &mut Option<Release>) {
-        ui.label(RichText::new(format!("{} {}", tr(i18n::NEW_VERSION), release.version)).strong());
+        ui.label(
+            RichText::new(format!("{} {}", tr(i18n::NEW_VERSION), release.version))
+                .font(theme::semibold(13.5)),
+        );
         ui.label(format!(
             "{} {}",
             tr(i18n::UPDATE_YOU_HAVE),
@@ -353,14 +365,15 @@ impl Preferences {
 
 fn general(ui: &mut Ui, s: &mut Settings) {
     field(ui, tr(i18n::LANGUAGE), |ui| {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut s.lang, Lang::Es, "Castellano");
-            ui.selectable_value(&mut s.lang, Lang::Ca, "Català");
-            ui.selectable_value(&mut s.lang, Lang::En, "English");
-        });
+        let languages = [
+            (Lang::Es, "Castellano"),
+            (Lang::Ca, "Català"),
+            (Lang::En, "English"),
+        ];
+        controls::segmented(ui, "language", &mut s.lang, &languages);
     });
     field(ui, tr(i18n::UPDATES), |ui| {
-        ui.checkbox(&mut s.check_updates, tr(i18n::CHECK_UPDATES));
+        controls::toggle(ui, &mut s.check_updates, tr(i18n::CHECK_UPDATES));
     });
 }
 
@@ -393,12 +406,14 @@ fn appearance(ui: &mut Ui, s: &mut Settings) {
     });
 }
 
-/// A label with its control below.
+/// A card with a setting: its name and its control below.
 fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.label(RichText::new(label).color(palette(ui).muted));
-    ui.add_space(6.0);
-    add(ui);
-    ui.add_space(20.0);
+    controls::card(ui, |ui| {
+        ui.label(RichText::new(label).font(theme::semibold(13.5)));
+        ui.add_space(4.0);
+        add(ui);
+    });
+    ui.add_space(4.0);
 }
 
 /// A theme as a small picture of the window, with its name below.

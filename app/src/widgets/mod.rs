@@ -4,6 +4,7 @@ pub mod autoclose;
 pub mod choice;
 pub mod confirm;
 pub mod console;
+pub mod controls;
 pub mod editor;
 pub mod form;
 pub mod icons;

@@ -36,6 +36,9 @@ pub struct Profile {
     /// Shown first, in its own group of the sidebar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
+    /// Folder of the sidebar it is in; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 impl Profile {
@@ -47,6 +50,7 @@ impl Profile {
             config: module.profile_schema().defaults(),
             secrets: BTreeSet::new(),
             favorite: false,
+            folder: String::new(),
         }
     }
 

@@ -9,6 +9,7 @@ use eframe::egui::{
     vec2,
 };
 
+use super::controls;
 use super::icons;
 use super::list::{ListSpec, ListState, paint_line};
 use crate::i18n::{self, tr};
@@ -414,9 +415,7 @@ impl TableState {
             return None;
         }
         let mut chosen = None;
-        let open = out
-            .response
-            .context_menu(|ui| chosen = menu_items(ui, &items));
+        let open = controls::context_menu(&out.response, |ui| chosen = menu_items(ui, &items));
         // Closed, the entries are no longer asked for on every frame.
         if open.is_none() {
             self.menu_cell = None;
@@ -519,7 +518,7 @@ impl TableState {
                 i18n::PIN_COLUMN
             });
             let mut toggle = false;
-            click.context_menu(|ui| {
+            controls::context_menu(&click, |ui| {
                 if ui.button(action).clicked() {
                     toggle = true;
                     ui.close();

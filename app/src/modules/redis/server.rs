@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Button, Frame, Id, Margin, Panel, ProgressBar, RichText, ScrollArea, Sense, TextEdit, Ui,
+    Button, Frame, Id, Margin, Panel, ProgressBar, RichText, ScrollArea, Sense, Ui,
 };
 use thunderdb_core::{Text, UiError};
 use thunderdb_redis::info::Report;
@@ -13,6 +13,7 @@ use thunderdb_redis::session::RedisCmd;
 use super::keys::{Link, remaining};
 use crate::i18n::{self, number, tr};
 use crate::theme::palette;
+use crate::widgets::controls;
 use crate::widgets::table::{Cell, CellKind, Column, TableSource, TableState};
 use crate::widgets::value_view::size_label;
 
@@ -136,17 +137,16 @@ impl ServerView {
             }))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (pane, title) in [
-                        (Pane::Status, i18n::RD_STATUS),
-                        (Pane::Memory, i18n::RD_BIG_KEYS),
-                        (Pane::Slow, i18n::RD_SLOWLOG),
-                    ] {
-                        if ui.selectable_label(self.pane == pane, tr(title)).clicked() {
-                            self.pane = pane;
-                            if pane == Pane::Slow && self.slow.is_none() {
-                                link.send(RedisCmd::SlowLog { reset: false });
-                            }
-                        }
+                    let panes = [
+                        (Pane::Status, tr(i18n::RD_STATUS)),
+                        (Pane::Memory, tr(i18n::RD_BIG_KEYS)),
+                        (Pane::Slow, tr(i18n::RD_SLOWLOG)),
+                    ];
+                    if controls::segmented(ui, "redis-pane", &mut self.pane, &panes)
+                        && self.pane == Pane::Slow
+                        && self.slow.is_none()
+                    {
+                        link.send(RedisCmd::SlowLog { reset: false });
                     }
                 });
             });
@@ -223,7 +223,7 @@ impl ServerView {
         Frame::new()
             .inner_margin(Margin::symmetric(10, 4))
             .show(ui, |ui| {
-                ui.label(RichText::new(tr(i18n::RD_BIGGEST)).strong());
+                ui.label(RichText::new(tr(i18n::RD_BIGGEST)).font(crate::theme::semibold(13.5)));
                 ScrollArea::vertical().show(ui, |ui| {
                     for big in &report.top {
                         let name = String::from_utf8_lossy(&big.key);
@@ -344,12 +344,8 @@ impl ServerView {
                 self.cards(ui);
                 self.keyspaces(ui);
                 ui.horizontal(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut self.filter)
-                            .hint_text(tr(i18n::FILTER))
-                            .desired_width(230.0),
-                    );
-                    ui.checkbox(&mut self.live, tr(i18n::LIVE));
+                    controls::search_field(ui, &mut self.filter, tr(i18n::FILTER), 250.0);
+                    controls::toggle(ui, &mut self.live, tr(i18n::LIVE));
                     if !self.live && ui.button(tr(i18n::RELOAD)).clicked() {
                         due = true;
                     }
@@ -428,7 +424,7 @@ impl ServerView {
     fn keyspaces(&self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for space in self.report.keyspaces() {
-                ui.label(RichText::new(space.database).strong());
+                ui.label(RichText::new(space.database).font(crate::theme::semibold(13.5)));
                 ui.weak(format!(
                     "{}, {} {}",
                     i18n::count(space.keys as usize, i18n::KEY, i18n::KEYS),
@@ -444,7 +440,7 @@ impl ServerView {
 /// List of groups with a bar of what each one takes up of the total.
 fn groups(ui: &mut Ui, title: &str, groups: &[Group], total: u64) {
     let p = palette(ui);
-    ui.label(RichText::new(title).strong());
+    ui.label(RichText::new(title).font(crate::theme::semibold(13.5)));
     ui.spacing_mut().item_spacing.y = 2.0;
     for group in groups {
         ui.add_space(4.0);
@@ -483,7 +479,7 @@ fn card(ui: &mut Ui, title: Text, value: &str, detail: &str) {
             ui.vertical(|ui| {
                 ui.set_min_width(130.0);
                 ui.label(RichText::new(tr(title)).small().color(p.muted));
-                ui.label(RichText::new(value).size(18.0).strong());
+                ui.label(RichText::new(value).font(crate::theme::semibold(18.0)));
                 ui.label(RichText::new(detail).small().color(p.muted));
             });
         });
