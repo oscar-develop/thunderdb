@@ -834,6 +834,7 @@ impl AdminPanel {
                     ui.add(
                         eframe::egui::TextEdit::singleline(&mut new.ttl)
                             .font(theme::mono())
+                            .align(eframe::egui::Align2::LEFT_CENTER)
                             .desired_width(150.0),
                     );
                 });

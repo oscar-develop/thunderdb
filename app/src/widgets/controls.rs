@@ -22,6 +22,9 @@ const SEARCH_FROM: usize = 9;
 /// Height of a choice in a drop-down.
 const CHOICE: f32 = 30.0;
 
+/// Room a row of a drop-down leaves around its text, for the tick.
+pub(super) const ROW_EXTRA: f32 = 39.0;
+
 /// The colour halfway between two, for the animations.
 fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
     from.lerp_to_gamma(to, t.clamp(0.0, 1.0))

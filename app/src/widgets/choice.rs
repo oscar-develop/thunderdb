@@ -12,6 +12,9 @@ use super::controls;
 use crate::i18n::{self, tr};
 use crate::theme::{self, palette};
 
+/// Margin and border of the open list, both sides.
+const FRAME: f32 = 16.0;
+
 /// What has been typed and which option is highlighted, while the list is open.
 #[derive(Clone, Default)]
 struct Search {
@@ -152,10 +155,12 @@ impl<'a> Choice<'a> {
         response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, enabled, &self.shown));
 
         let mut picked = None;
+        // Room to read what is typed in the search field.
+        let least = if self.search { 190.0 } else { 0.0 };
         let list = Popup::menu(&response)
             .id(popup)
             .gap(5.0)
-            .width(width.max((longest + 48.0).min(520.0)))
+            .width(width.max((longest + controls::ROW_EXTRA + FRAME).clamp(least, 520.0)))
             // The search field is inside: a click there mustn't close the list.
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -266,6 +271,33 @@ impl<'a> Choice<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The open list has room for its longest option, and for its search field.
+    #[test]
+    fn the_longest_option_is_not_cut() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let options = ["GET", "CONNECT", "A much longer option"];
+        for count in 1..=options.len() {
+            let mut h = Harness::new_ui(move |ui| {
+                crate::theme::install(ui.ctx());
+                Choice::new("c", "GET").show(ui, &options[..count], Some(0));
+            });
+            h.get_by_role(Role::ComboBox).click();
+            h.run_steps(4);
+            let longest = options[count - 1];
+            let row = h.get_by_role_and_label(Role::Button, longest).rect();
+            let text = h
+                .ctx
+                .fonts_mut(|f| {
+                    f.layout_no_wrap(longest.into(), theme::body(), eframe::egui::Color32::WHITE)
+                })
+                .size()
+                .x;
+            let room = row.width() - controls::ROW_EXTRA;
+            assert!(room >= text, "{longest}: {room} for {text}");
+        }
+    }
 
     #[test]
     fn closest_matches_come_first() {

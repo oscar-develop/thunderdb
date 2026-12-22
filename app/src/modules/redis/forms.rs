@@ -289,6 +289,7 @@ impl Form {
                 let label = ui.label(tr(i18n::FIELD)).id;
                 let name = TextEdit::singleline(&mut self.name)
                     .font(theme::mono())
+                    .align(eframe::egui::Align2::LEFT_CENTER)
                     .desired_width(f32::INFINITY);
                 ui.add_enabled(!editing, name).labelled_by(label);
                 i18n::VALUE
@@ -297,6 +298,7 @@ impl Form {
                 let label = ui.label(tr(i18n::SCORE)).id;
                 let name = TextEdit::singleline(&mut self.name)
                     .font(theme::mono())
+                    .align(eframe::egui::Align2::LEFT_CENTER)
                     .desired_width(160.0);
                 ui.add(name).labelled_by(label);
                 i18n::MEMBER

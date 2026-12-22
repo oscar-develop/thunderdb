@@ -905,6 +905,7 @@ impl DataTab {
             let field = ui.add(
                 TextEdit::singleline(&mut sql.text)
                     .font(theme::mono())
+                    .align(eframe::egui::Align2::LEFT_CENTER)
                     .hint_text(tr(i18n::FILTER_HINT))
                     .desired_width(420.0),
             );

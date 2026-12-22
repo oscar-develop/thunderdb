@@ -72,7 +72,11 @@ impl Confirm {
                             .color(p.accent_ink),
                     );
                 });
-                ui.add(TextEdit::singleline(&mut self.typed).font(theme::mono()));
+                ui.add(
+                    TextEdit::singleline(&mut self.typed)
+                        .font(theme::mono())
+                        .align(eframe::egui::Align2::LEFT_CENTER),
+                );
                 ready = self.typed == *expected;
             }
             ui.add_space(8.0);
