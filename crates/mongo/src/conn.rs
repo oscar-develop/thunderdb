@@ -150,10 +150,13 @@ impl Target {
             .run_command(doc! { "buildInfo": 1 })
             .await
             .map_err(|e| error(CONNECT_FAILED, &e))?;
-        let hello = admin
-            .run_command(doc! { "hello": 1 })
-            .await
-            .map_err(|e| error(CONNECT_FAILED, &e))?;
+        // `hello` only arrived in 4.4.2, 4.2.10, 4.0.21 and 3.6.21: anything older answers
+        // CommandNotFound and only knows `isMaster`, which gives the same document.
+        let hello = match admin.run_command(doc! { "hello": 1 }).await {
+            Err(e) if is_unknown_command(&e) => admin.run_command(doc! { "isMaster": 1 }).await,
+            reply => reply,
+        }
+        .map_err(|e| error(CONNECT_FAILED, &e))?;
         Ok(ServerInfo {
             version: build.get_str("version").unwrap_or("?").to_owned(),
             topology: topology(&hello).into(),
@@ -178,6 +181,10 @@ impl Target {
         let name = path.split(['?', '#']).next()?;
         (!name.is_empty()).then(|| name.to_owned())
     }
+}
+
+fn is_unknown_command(e: &Error) -> bool {
+    matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 59)
 }
 
 fn topology(hello: &Document) -> &'static str {

@@ -50,7 +50,7 @@ impl BaseOperation for GetMore<'_> {
 
     const ZERO_COPY: bool = true;
 
-    fn build(&mut self, _description: &StreamDescription) -> Result<Command> {
+    fn build(&mut self, description: &StreamDescription) -> Result<Command> {
         let mut body = rawdoc! {
             Self::NAME: self.cursor_id,
             "collection": self.ns.coll.clone(),
@@ -70,7 +70,9 @@ impl BaseOperation for GetMore<'_> {
             );
         }
 
-        if let Some(comment) = &self.comment {
+        // ThunderDB: servers older than MongoDB 4.4 (wire version 9) reject `comment` here.
+        let takes_comment = description.max_wire_version.is_none_or(|v| v >= 9);
+        if let Some(comment) = self.comment.as_ref().filter(|_| takes_comment) {
             let raw_comment: RawBson = comment.clone().try_into()?;
             body.append(cstr!("comment"), raw_comment);
         }

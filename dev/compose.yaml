@@ -65,16 +65,32 @@ services:
     command: mongod --bind_ip_all --quiet
     tmpfs: [/data/db]
     ports: ["127.0.0.1:27041:27017"]
-  # The oldest MongoDB the patched driver is tested with (see vendor/PATCHES.md).
-  mongo-antiguo:
-    image: mongo:4.0
+  # Old servers for the patched driver (see vendor/PATCHES.md). They are the first release of each
+  # branch on purpose: the last ones have things backported (`hello`) that the first ones lack.
+  mongo-3-6:
+    image: mongo:3.6.0
+    command: mongod --bind_ip_all --quiet
+    tmpfs: [/data/db]
+    ports: ["127.0.0.1:27044:27017"]
+  mongo-4-0:
+    image: mongo:4.0.0
     command: mongod --bind_ip_all --quiet
     tmpfs: [/data/db]
     ports: ["127.0.0.1:27042:27017"]
+  mongo-4-2:
+    image: mongo:4.2.0
+    command: mongod --bind_ip_all --quiet
+    tmpfs: [/data/db]
+    ports: ["127.0.0.1:27045:27017"]
+  mongo-4-4:
+    image: mongo:4.4.0
+    command: mongod --bind_ip_all --quiet
+    tmpfs: [/data/db]
+    ports: ["127.0.0.1:27046:27017"]
   # A MongoDB 4.0 with a user whose password has `%` and `,`: servers before 4.4 need one more
   # SCRAM round (see vendor/PATCHES.md).
   mongo-antiguo-auth:
-    image: mongo:4.0
+    image: mongo:4.0.0
     environment: { MONGO_INITDB_ROOT_USERNAME: admin, MONGO_INITDB_ROOT_PASSWORD: "clave%12,mongo" }
     command: mongod --bind_ip_all --quiet
     tmpfs: [/data/db]

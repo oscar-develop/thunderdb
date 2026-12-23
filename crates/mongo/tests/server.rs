@@ -1,6 +1,6 @@
 //! Tests against the MongoDBs in `dev/compose.yaml`: 27040 without authentication, 27041 with user
-//! `admin` / `clave-mongo` 27042, a MongoDB 4.0 without authentication, and 27043, a MongoDB 4.0 with user `admin` /
-//! `clave%12,mongo`.
+//! `admin` / `clave-mongo`, 27042 and 27044 to 27046, old ones (4.0.0, 3.6.0, 4.2.0 and 4.4.0)
+//! without authentication, and 27043, a MongoDB 4.0.0 with user `admin` / `clave%12,mongo`.
 //!
 //! `cargo test -p thunderdb-mongo --test server -- --ignored`
 
@@ -33,7 +33,13 @@ use tokio::sync::Notify;
 
 const OPEN: u16 = 27040;
 const AUTH: u16 = 27041;
-const MONGO_4: u16 = 27042;
+/// The first release of each old branch.
+const OLD: [(u16, &str); 4] = [
+    (27044, "3.6.0"),
+    (27042, "4.0.0"),
+    (27045, "4.2.0"),
+    (27046, "4.4.0"),
+];
 const MONGO_4_AUTH: u16 = 27043;
 
 fn target(port: u16, config: &[(&str, Json)], password: &str) -> Target {
@@ -263,15 +269,24 @@ async fn old_server_with_password() {
 }
 
 /// The official driver refuses servers older than 4.4; the vendored one is patched (see
-/// `vendor/PATCHES.md`) and must still browse, read and query a MongoDB 4.0.
+/// `vendor/PATCHES.md`) and must do everything on them. These are the first releases of each
+/// branch, which don't have the `hello` command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs dev/compose.yaml"]
-async fn old_server_4_0() {
+async fn old_servers() {
+    for (port, version) in OLD {
+        old_server(port, version).await;
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn old_server(port: u16, version: &str) {
     const DB: &str = "thunderdb_antiguo";
-    let info = target(MONGO_4, &[], "").probe().await.unwrap();
-    assert!(info.version.starts_with("4.0"), "{info:?}");
-    setup_on(MONGO_4, DB).await;
-    let (mut s, _) = Session::open(target(MONGO_4, &[], "")).await;
+    let info = target(port, &[], "").probe().await.unwrap();
+    assert_eq!(info.version, version);
+    assert_eq!(info.topology, "standalone");
+    setup_on(port, DB).await;
+    let (mut s, _) = Session::open(target(port, &[], "")).await;
 
     let databases = s.load(NodeRef::Databases).await.unwrap();
     assert!(databases.iter().any(|d| d.name == DB));
@@ -314,7 +329,79 @@ async fn old_server_4_0() {
         .unwrap();
     assert_eq!(grouped.cells.len(), 2);
     let reply = s.command(4, DB, doc! { "buildInfo": 1 }).await.unwrap();
-    assert!(reply.contains("\"4.0."), "{reply}");
+    assert!(reply.contains(&format!("\"{version}\"")), "{reply}");
+
+    // Schema, indexes and validation.
+    let schema = s.admin(5, DB, AdminOp::Schema { sample: 1000 }).await;
+    assert!(
+        matches!(schema, Ok(AdminReply::Schema(_))),
+        "{version}: {schema:?}"
+    );
+    let create = AdminOp::CreateIndex {
+        keys: doc! { "edad": -1 },
+        options: doc! {},
+    };
+    s.admin(6, DB, create).await.unwrap();
+    let Ok(AdminReply::Indexes(list)) = s.admin(7, DB, AdminOp::Indexes).await else {
+        panic!("indexes on {version}");
+    };
+    assert_eq!(list.len(), 3, "{version}");
+    let drop = AdminOp::DropIndex("edad_-1".into());
+    s.admin(8, DB, drop).await.unwrap();
+    let set = AdminOp::SetValidation {
+        validator: doc! { "$jsonSchema": { "required": ["nombre"] } },
+        level: "moderate".into(),
+        action: "error".into(),
+    };
+    s.admin(9, DB, set).await.unwrap();
+    let Ok(AdminReply::Validation(v)) = s.admin(10, DB, AdminOp::Validation).await else {
+        panic!("validation on {version}");
+    };
+    assert!(v.validator.contains("nombre"), "{version}");
+
+    // Insert, replace, delete and export.
+    let (database, collection) = (DB.to_owned(), "gente".to_owned());
+    let new = doc! { "_id": 1000, "nombre": "nueva" };
+    let insert = MongoCmd::Insert {
+        tab: 1,
+        run: 11,
+        database: database.clone(),
+        collection: collection.clone(),
+        document: new.clone(),
+    };
+    let inserted = s.written(11, insert).await.unwrap();
+    assert_eq!(inserted, Written::Inserted(Bson::Int32(1000)));
+    let changed = doc! { "_id": 1000, "nombre": "cambiada" };
+    let replace = MongoCmd::Replace {
+        tab: 1,
+        run: 12,
+        database: database.clone(),
+        collection: collection.clone(),
+        original: Arc::new(new),
+        document: changed.clone(),
+    };
+    assert_eq!(s.written(12, replace).await.unwrap(), Written::Replaced);
+    let delete = MongoCmd::Delete {
+        tab: 1,
+        run: 13,
+        database,
+        collection,
+        original: Arc::new(changed),
+    };
+    assert_eq!(s.written(13, delete).await.unwrap(), Written::Deleted);
+    let dir = tempfile::tempdir().unwrap();
+    s.0.send(MongoCmd::Export {
+        tab: 1,
+        run: 14,
+        source: Source::Find(Box::new(find(DB, doc! {}, 0))),
+        path: dir.path().join("gente.json"),
+    });
+    loop {
+        if let MongoEvt::Exported { result, .. } = s.event().await {
+            assert_eq!(result.unwrap(), 250, "{version}");
+            break;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

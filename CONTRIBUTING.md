@@ -50,7 +50,7 @@ cargo bench -p thunderdb-postgres --bench rows
 ## Tests against real servers
 
 The normal tests need nothing. The integration tests use the servers in `dev/compose.yaml` (Redis 8, Redis 6, Valkey,
-Redis with TLS, PostgreSQL 17 with SSL, two MongoDB 8 and a MongoDB 4.0), which only listen on this computer, on ports 6390 to 6393,
+Redis with TLS, PostgreSQL 17 with SSL, two MongoDB 8 and the first releases of 3.6, 4.0, 4.2 and 4.4), which only listen on this computer, on ports 6390 to 6393,
 5440, 27040, 27041, 27042 and 27043, and keep nothing when stopped. The passwords in that file are for these local test servers only.
 
 ```powershell
