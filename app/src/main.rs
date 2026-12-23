@@ -3,6 +3,8 @@
 
 mod connections;
 mod devtools;
+#[cfg(target_os = "linux")]
+mod display;
 mod help;
 mod i18n;
 mod modules;
@@ -129,6 +131,8 @@ fn portable_dir() -> Option<PathBuf> {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    display::ensure();
     let started = Instant::now();
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("warn,thunderdb=info"),
