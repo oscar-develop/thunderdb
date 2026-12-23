@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{
-    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modifiers, Panel, Rect,
-    RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2,
+    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modifiers, Painter, Panel, Rect,
+    RichText, Role, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
+use thunderdb_core::folders;
 use thunderdb_core::module::Icon;
 use thunderdb_core::search::fold;
 use thunderdb_core::{Profile, ProfileId};
@@ -14,6 +15,7 @@ use thunderdb_core::{Profile, ProfileId};
 use crate::i18n::{self, tr};
 use crate::theme::{self, Palette, dialog, palette};
 use crate::widgets::controls;
+use crate::widgets::drag::{self, Carry, Phase};
 use crate::widgets::icons::{self, icon_button};
 use crate::widgets::list::{line_job, paint_line};
 
@@ -55,6 +57,36 @@ pub struct ConnectionList {
     anchor: Option<ProfileId>,
     /// The folder being typed for these connections.
     moving: Option<Moving>,
+    /// What the mouse is dragging.
+    carry: Option<Carry<Carried>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Carried {
+    Connections(Vec<ProfileId>),
+    Folder(String),
+}
+
+/// How the list is arranged, kept in the settings.
+pub struct Arrangement<'a> {
+    /// The collapsed folders.
+    pub folded: &'a mut BTreeSet<String>,
+    /// The folders in the user's order.
+    pub order: &'a mut Vec<String>,
+}
+
+/// A group on screen: the place of the whole of it and of each of its rows.
+struct Zone {
+    rect: Rect,
+    rows: Vec<(ProfileId, Rect)>,
+}
+
+fn row_id(id: ProfileId) -> Id {
+    Id::unique(("profile-row", id))
+}
+
+fn folder_id(name: &str) -> Id {
+    Id::unique(("connection-folder", name))
 }
 
 struct Moving {
@@ -86,13 +118,10 @@ impl Group<'_> {
     }
 }
 
-/// Favorites first, then the folders by name, then the ones without a folder.
-fn groups<'a>(shown: &[&'a Profile]) -> Vec<Group<'a>> {
-    let folders: BTreeSet<&str> = shown
-        .iter()
-        .filter(|p| !p.favorite && !p.folder.is_empty())
-        .map(|p| p.folder.as_str())
-        .collect();
+/// Favorites first, then the folders in the user's order, then the ones without a folder.
+fn groups<'a>(shown: &[&'a Profile], order: &[String]) -> Vec<Group<'a>> {
+    let grouped = shown.iter().filter(|p| !p.favorite);
+    let folders = folders::ordered(grouped.map(|p| p.folder.as_str()), order);
     let mut kinds = vec![Kind::Favorites];
     kinds.extend(folders.into_iter().map(Kind::Folder));
     kinds.push(Kind::Others);
@@ -136,15 +165,17 @@ impl ConnectionList {
         self.anchor = Some(id);
     }
 
-    /// Draws the list. `profiles` are the ones of the kind in sight; `folded` are the collapsed
-    /// folders.
+    /// Draws the list. `profiles` are the ones of the kind in sight; `all_folders`, the folders of
+    /// every kind, as they are arranged.
     pub fn ui(
         &mut self,
         ui: &mut Ui,
         profiles: Option<&[&Profile]>,
-        folded: &mut BTreeSet<String>,
+        all_folders: &[String],
+        arrangement: Arrangement<'_>,
         info: &dyn Fn(&Profile) -> RowInfo,
     ) -> Option<ListOut> {
+        let Arrangement { folded, order } = arrangement;
         let p = palette(ui);
         let mut out = None;
         let area = ui.available_rect_before_wrap();
@@ -214,7 +245,7 @@ impl ConnectionList {
                     || fold(&info(p).summary).contains(&needle)
             })
             .collect();
-        let groups = groups(&shown);
+        let groups = groups(&shown, order);
         let chosen: Vec<&Profile> = groups
             .iter()
             .flat_map(|g| g.items.iter().copied())
@@ -243,15 +274,30 @@ impl ConnectionList {
             .filter(|g| open(g, folded))
             .flat_map(|g| g.items.iter().map(|p| p.id))
             .collect();
-        let mut drag = Drag::default();
+        let mut zones: Vec<Zone> = Vec::new();
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (index, group) in groups.iter().enumerate() {
+            for group in &groups {
                 let top = ui.cursor().top();
+                let mut zone_rows = Vec::new();
                 match group.kind {
                     Kind::Folder(name) => {
-                        let o = self.folder_header(ui, name, &group.items, filtering, folded);
+                        let (o, to) = self.folder_header(ui, name, &group.items, filtering, folded);
                         out = out.take().or(o);
+                        if let Some(down) = to {
+                            // Next to the one beside it on screen: others may not be in sight.
+                            let seen = |g: &Group<'_>| match g.kind {
+                                Kind::Folder(f) => Some(f.to_owned()),
+                                _ => None,
+                            };
+                            let names: Vec<String> = groups.iter().filter_map(seen).collect();
+                            let at = names.iter().position(|f| f == name);
+                            let beside =
+                                at.and_then(|i| if down { Some(i + 1) } else { i.checked_sub(1) });
+                            if let Some(target) = beside.and_then(|i| names.get(i)) {
+                                folders::place(order, all_folders, name, target, down);
+                            }
+                        }
                     }
                     // Alone in the list it needs no title.
                     _ if groups.len() > 1 => {
@@ -269,11 +315,17 @@ impl ConnectionList {
                     for profile in &group.items {
                         let (response, o) = self.row(ui, profile, &info(profile), &chosen, &rows);
                         out = out.take().or(o);
-                        drag.rows.push((index, profile.id, response.rect));
-                        if response.dragged() {
-                            drag.from = Some((index, profile.id, false));
-                        } else if response.drag_stopped() {
-                            drag.from = Some((index, profile.id, true));
+                        zone_rows.push((profile.id, response.rect));
+                        if response.drag_started_by(egui::PointerButton::Primary) {
+                            // One of the chosen ones takes the others along.
+                            let several = chosen.iter().any(|p| p.id == profile.id);
+                            let ids = if several {
+                                chosen.iter().map(|p| p.id).collect()
+                            } else {
+                                vec![profile.id]
+                            };
+                            let what = Carried::Connections(ids);
+                            self.carry = Some(Carry::new(ui, &response, what));
                         }
                     }
                 }
@@ -281,13 +333,158 @@ impl ConnectionList {
                     pos2(ui.max_rect().left(), top),
                     pos2(ui.max_rect().right(), ui.cursor().top()),
                 );
-                drag.groups.push(rect);
+                zones.push(Zone {
+                    rect,
+                    rows: zone_rows,
+                });
             }
-            if let Some(o) = drag.finish(ui, &groups) {
+            let place = |name: &str, target: &str, after: bool| {
+                folders::place(order, all_folders, name, target, after);
+            };
+            if let Some(o) = self.drag_over(ui, all, &groups, &zones, place, info) {
                 out = Some(o);
             }
         });
         out
+    }
+
+    /// Follows what is being dragged and, when it is dropped, does it: a connection changes its
+    /// place within its group, or its folder over another one; a folder goes between others.
+    fn drag_over(
+        &mut self,
+        ui: &mut Ui,
+        all: &[&Profile],
+        groups: &[Group<'_>],
+        zones: &[Zone],
+        place: impl FnOnce(&str, &str, bool),
+        info: &dyn Fn(&Profile) -> RowInfo,
+    ) -> Option<ListOut> {
+        let carry = self.carry.as_ref()?;
+        let ctx = ui.ctx().clone();
+        let phase = drag::phase(&ctx);
+        let (Some(at), Some(pointer)) = (carry.rect(&ctx), ctx.pointer_latest_pos()) else {
+            self.carry = None;
+            return None;
+        };
+        if phase == Phase::Cancelled {
+            self.carry = None;
+            return None;
+        }
+        drag::edge_scroll(ui);
+        let p = palette(ui);
+        let mut out = None;
+        match &carry.what {
+            Carried::Connections(ids) => {
+                let moving: Vec<&Profile> = all
+                    .iter()
+                    .copied()
+                    .filter(|p| ids.contains(&p.id))
+                    .collect();
+                // A favorite is shown with the favorites whatever its folder: it stays there.
+                let strip = (moving.iter().any(|p| !p.favorite && !p.folder.is_empty())
+                    && !groups.iter().any(|g| g.kind == Kind::Others))
+                .then(|| drag::no_folder_strip(ui, tr(i18n::DROP_NO_FOLDER)));
+                let over = zones
+                    .iter()
+                    .position(|z| z.rect.y_range().contains(pointer.y));
+                let from = groups
+                    .iter()
+                    .position(|g| ids.len() == 1 && g.items.iter().any(|p| p.id == ids[0]));
+                if let Some(over) = over
+                    && from == Some(over)
+                {
+                    let rows = &zones[over].rows;
+                    let rects: Vec<Rect> = rows.iter().map(|(_, r)| *r).collect();
+                    let was = rows.iter().position(|(id, _)| *id == ids[0]);
+                    let gap = drag::gap(&rects, pointer.y);
+                    if was.is_some_and(|was| gap != was && gap != was + 1) {
+                        if phase == Phase::Dropped {
+                            out = Some(ListOut::Move {
+                                id: ids[0],
+                                target: rows[gap.saturating_sub(1)].0,
+                                after: gap > 0,
+                            });
+                        } else {
+                            drag::mark_gap(ui, &rects, gap);
+                        }
+                    }
+                } else {
+                    let target = match (over, strip) {
+                        (Some(over), _) => groups[over].folder().map(|f| (f, zones[over].rect)),
+                        (None, Some(strip)) if strip.y_range().contains(pointer.y) => {
+                            Some(("", strip))
+                        }
+                        _ => None,
+                    };
+                    let target = target
+                        .filter(|(f, _)| moving.iter().any(|p| !p.favorite && p.folder != *f));
+                    if let Some((folder, rect)) = target {
+                        if phase == Phase::Dropped {
+                            let ids = moving.iter().filter(|p| !p.favorite).map(|p| p.id);
+                            out = Some(ListOut::SetFolder(ids.collect(), folder.to_owned()));
+                        } else {
+                            drag::mark_group(ui, rect);
+                        }
+                    }
+                }
+                if phase == Phase::Dropped {
+                    for id in ids {
+                        drag::land(ui, row_id(*id), at);
+                    }
+                } else if let Some(first) = moving.first() {
+                    let info = info(first);
+                    let several = (moving.len() > 1).then(|| {
+                        i18n::count(moving.len(), i18n::CONNECTION_ONE, i18n::CONNECTION_MANY)
+                    });
+                    drag::card(ui, at, |painter, rect| {
+                        painter.rect_filled(rect, 8.0, p.raised);
+                        paint_tile(painter, rect, &info);
+                        let (name, summary) = match &several {
+                            Some(count) => (count.as_str(), first.name.as_str()),
+                            None => (first.name.as_str(), info.summary.as_str()),
+                        };
+                        paint_text(painter, rect, name, summary, 0.0, p);
+                    });
+                }
+            }
+            Carried::Folder(name) => {
+                let folders: Vec<(&str, Rect)> = groups
+                    .iter()
+                    .zip(zones)
+                    .filter_map(|(g, z)| match g.kind {
+                        Kind::Folder(f) => Some((f, z.rect)),
+                        _ => None,
+                    })
+                    .collect();
+                let rects: Vec<Rect> = folders.iter().map(|(_, r)| *r).collect();
+                let from = folders.iter().position(|(f, _)| f == name);
+                let gap = drag::gap(&rects, pointer.y);
+                let moves = from.is_some_and(|from| gap != from && gap != from + 1);
+                if phase == Phase::Dropped {
+                    drag::land(ui, folder_id(name), at);
+                    if moves && let Some((target, _)) = folders.get(gap.saturating_sub(1)) {
+                        place(name, target, gap > 0);
+                    }
+                } else {
+                    if moves {
+                        drag::mark_gap(ui, &rects, gap);
+                    }
+                    drag::card(ui, at, |painter, rect| {
+                        painter.rect_filled(rect, 8.0, p.raised);
+                        paint_folder(painter, rect, name, None, rect.right() - 8.0, p);
+                    });
+                }
+            }
+        }
+        if phase == Phase::Dropped {
+            self.carry = None;
+        }
+        out
+    }
+
+    /// Whether this is in the air: its row stays behind, faded.
+    fn carries(&self, what: impl Fn(&Carried) -> bool) -> bool {
+        self.carry.as_ref().is_some_and(|c| what(&c.what))
     }
 
     /// What can be done with the chosen ones, at the bottom so choosing doesn't move the rows.
@@ -403,7 +600,8 @@ impl ConnectionList {
         });
     }
 
-    /// The header of a folder: its box chooses everything in it, the rest collapses it.
+    /// The header of a folder: its box chooses everything in it, the rest collapses it. Also says
+    /// whether to move it one place: `false`, up; `true`, down.
     fn folder_header(
         &mut self,
         ui: &mut Ui,
@@ -411,18 +609,20 @@ impl ConnectionList {
         items: &[&Profile],
         filtering: bool,
         folded: &mut BTreeSet<String>,
-    ) -> Option<ListOut> {
+    ) -> (Option<ListOut>, Option<bool>) {
         let p = palette(ui);
         let open = filtering || !folded.contains(name);
         ui.add_space(3.0);
-        // What the search finds is always in sight: there is nothing to collapse meanwhile.
+        // What the search finds is always in sight: there is nothing to collapse or arrange
+        // meanwhile.
         let sense = if filtering {
             Sense::hover()
         } else {
-            Sense::click()
+            Sense::click_and_drag()
         };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-        let response = ui.interact(rect, ui.scope_id().with(("folder", name)), sense);
+        let id = folder_id(name);
+        let response = ui.interact(rect, id, sense);
         response.widget_info(|| WidgetInfo::selected(Role::Button, !filtering, open, name));
         let picked = items.iter().filter(|p| self.picked.contains(&p.id)).count();
         let all = picked == items.len();
@@ -444,25 +644,22 @@ impl ConnectionList {
         } else if response.clicked() && !folded.remove(name) {
             folded.insert(name.to_owned());
         }
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            let what = Carried::Folder(name.to_owned());
+            self.carry = Some(Carry::new(ui, &response, what));
+        }
 
-        let painter = ui.painter();
+        let mut painter = ui.painter().clone();
+        if self.carries(|c| matches!(c, Carried::Folder(f) if f == name)) {
+            painter.set_opacity(drag::LEFT_BEHIND);
+        }
+        let painter = &painter;
+        let rect = drag::glide(ui, id, rect);
         let y = rect.center().y;
         if (hovered && !filtering) || response.has_focus() {
             painter.rect_filled(rect, 7.0, p.raised);
         }
         let square = |x: f32, size: f32| Rect::from_center_size(pos2(x, y), vec2(size, size));
-        let arrow = if open {
-            &icons::CHEVRON_DOWN
-        } else {
-            &icons::CHEVRON_RIGHT
-        };
-        icons::paint(painter, square(rect.left() + 9.0, 12.0), arrow, p.muted);
-        icons::paint(
-            painter,
-            square(rect.left() + 26.0, 15.0),
-            &icons::FOLDER,
-            p.muted,
-        );
         if hovered || tick.has_focus() || picked > 0 {
             let at = square(rect.right() - 15.0, 15.0);
             let t = f32::from(u8::from(all));
@@ -479,12 +676,9 @@ impl ConnectionList {
                 p.muted,
             );
         }
-        let x = rect.left() + 39.0;
-        let job = line_job(name, theme::semibold(13.0), p.ink, right.left() - x);
-        let galley = painter.layout_job(job);
-        painter.galley(pos2(x, y - galley.size().y / 2.0), galley, p.ink);
+        paint_folder(painter, rect, name, Some(open), right.left(), p);
 
-        let mut out = None;
+        let (mut out, mut to) = (None, None);
         controls::context_menu(&response, |ui| {
             if ui.button(tr(i18n::OPEN_ALL)).clicked() {
                 out = Some(ListOut::Open(items.iter().map(|p| p.id).collect()));
@@ -494,8 +688,16 @@ impl ConnectionList {
                 self.move_to_folder(items);
                 ui.close();
             }
+            if !filtering {
+                for (text, down) in [(i18n::MOVE_UP, false), (i18n::MOVE_DOWN, true)] {
+                    if ui.button(tr(text)).clicked() {
+                        to = Some(down);
+                        ui.close();
+                    }
+                }
+            }
         });
-        out
+        (out, to)
     }
 
     /// A connection: its row, and the box that chooses it over its icon.
@@ -512,7 +714,7 @@ impl ConnectionList {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
         // Its own id: the hover buttons of another row change the automatic ones, and a drag
         // would be lost halfway.
-        let id: Id = ui.scope_id().with(("profile-row", profile.id));
+        let id = row_id(profile.id);
         let response = ui.interact(rect, id, Sense::click_and_drag());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &profile.name));
         let left = Rect::from_min_size(rect.min, vec2(40.0, rect.height()));
@@ -522,51 +724,40 @@ impl ConnectionList {
             let label = format!("{} {}", tr(i18n::SELECT), profile.name);
             WidgetInfo::selected(Role::CheckBox, true, picked, label)
         });
-        let hovered = response.contains_pointer();
-        let painter = ui.painter();
+        // While something is dragged, the rows under it stay still.
+        let hovered = response.contains_pointer() && self.carry.is_none();
+        let mut painter = ui.painter().clone();
+        if self.carries(|c| matches!(c, Carried::Connections(ids) if ids.contains(&profile.id))) {
+            painter.set_opacity(drag::LEFT_BEHIND);
+        }
+        let painter = &painter;
+        let rect = drag::glide(ui, id, rect);
         if picked || info.active {
             painter.rect_filled(rect, 8.0, p.selection);
-        } else if response.dragged() || hovered || response.has_focus() {
+        } else if hovered || response.has_focus() {
             painter.rect_filled(rect, 8.0, p.raised);
         }
         if info.active {
             let bar = Rect::from_min_size(rect.min + vec2(0.0, 13.0), vec2(3.0, 20.0));
             painter.rect_filled(bar, 1.5, p.accent);
         }
-        let tile =
-            Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y), vec2(28.0, 28.0));
         // The box takes the place of the icon when it is of use.
         if picked || !chosen.is_empty() || tick.hovered() || tick.has_focus() {
             let t = ui.ctx().animate_bool_with_time(tick.id, picked, 0.1);
-            let at = Rect::from_center_size(tile.center(), vec2(16.0, 16.0));
+            let at = Rect::from_center_size(tile_rect(rect).center(), vec2(16.0, 16.0));
             controls::paint_check(painter, at, t, tick.hovered(), p);
         } else {
-            painter.rect_filled(tile, 7.0, info.tint.gamma_multiply(0.16));
-            icons::paint(painter, tile.shrink(6.0), &info.icon, info.tint);
+            paint_tile(painter, rect, info);
         }
         if let Some(color) = info.dot {
-            let at = tile.right_bottom() - vec2(1.5, 1.5);
+            let at = tile_rect(rect).right_bottom() - vec2(1.5, 1.5);
             painter.circle(at, 4.0, color, Stroke::new(2.0, p.panel));
         }
 
-        let mut text = rect.shrink2(vec2(9.0, 5.0));
-        text.min.x = tile.right() + 9.0;
         // With some chosen, what can be done is for all of them, at the bottom.
         let buttons = hovered && chosen.is_empty();
-        if buttons {
-            text.max.x -= 76.0;
-        }
-        let (top, bottom) = text.split_top_bottom_at_fraction(0.55);
-        let name = theme::semibold(13.5);
-        paint_line(painter, top, &profile.name, name, p.ink, false);
-        paint_line(
-            painter,
-            bottom,
-            &info.summary,
-            theme::small(),
-            p.muted,
-            false,
-        );
+        let room = if buttons { 76.0 } else { 0.0 };
+        paint_text(painter, rect, &profile.name, &info.summary, room, p);
 
         let favorite = favorite_text(profile.favorite);
         if buttons {
@@ -639,8 +830,13 @@ impl ConnectionList {
         (response, out)
     }
 
-    /// Asks for the folder. `folders` are the ones there are, to choose without typing.
-    pub fn dialog(&mut self, ctx: &Context, folders: &BTreeSet<String>) -> Option<ListOut> {
+    /// Asks for the folder. `folders` are the ones there are, to choose with a click.
+    pub fn dialog(
+        &mut self,
+        ctx: &Context,
+        folders: &[String],
+        profiles: &[Profile],
+    ) -> Option<ListOut> {
         let moving = self.moving.as_mut()?;
         let (mut save, mut close) = (false, false);
         let modal = dialog(ctx, "connection-folder").show(ctx, |ui| {
@@ -655,7 +851,7 @@ impl ConnectionList {
             ui.add_space(6.0);
             let field = ui.add(
                 TextEdit::singleline(&mut moving.folder)
-                    .hint_text(tr(i18n::NO_FOLDER))
+                    .hint_text(tr(i18n::NEW_FOLDER))
                     .desired_width(f32::INFINITY),
             );
             field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, tr(i18n::FOLDER)));
@@ -665,15 +861,28 @@ impl ConnectionList {
             }
             field.request_focus();
             if !folders.is_empty() {
-                ui.add_space(4.0);
-                ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for folder in folders {
-                            if ui.add(controls::small_button(folder)).clicked() {
-                                moving.folder.clone_from(folder);
-                            }
+                ui.add_space(8.0);
+                let p = palette(ui);
+                ui.label(RichText::new(tr(i18n::FOLDERS)).small().color(p.muted));
+                ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let inside = |f: &str| {
+                        let mut moved = profiles.iter().filter(|p| moving.profiles.contains(&p.id));
+                        moved.all(|p| p.folder == f)
+                    };
+                    for name in folders {
+                        if controls::nav_item(ui, &icons::FOLDER, name, inside(name)).clicked() {
+                            moving.folder.clone_from(name);
+                            save = true;
                         }
-                    });
+                    }
+                    if !inside("")
+                        && controls::nav_item(ui, &icons::CLOSE, tr(i18n::OUT_OF_FOLDER), false)
+                            .clicked()
+                    {
+                        moving.folder.clear();
+                        save = true;
+                    }
                 });
             }
             ui.add_space(10.0);
@@ -699,78 +908,52 @@ fn favorite_text(on: bool) -> thunderdb_core::Text {
     }
 }
 
-/// A row being dragged: within its group it changes the order; over another one, the folder.
-#[derive(Default)]
-struct Drag {
-    /// Group, connection and place of every row in sight.
-    rows: Vec<(usize, ProfileId, Rect)>,
-    groups: Vec<Rect>,
-    /// Group and connection of the dragged one, and whether it has just been let go.
-    from: Option<(usize, ProfileId, bool)>,
+fn tile_rect(row: Rect) -> Rect {
+    Rect::from_center_size(pos2(row.left() + 23.0, row.center().y), vec2(28.0, 28.0))
 }
 
-impl Drag {
-    fn finish(&self, ui: &Ui, groups: &[Group<'_>]) -> Option<ListOut> {
-        let (from, id, dropped) = self.from?;
-        let pointer = ui.input(|i| i.pointer.latest_pos())?;
-        let p: &Palette = palette(ui);
-        if !dropped {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        }
-        let over = self
-            .groups
-            .iter()
-            .position(|r| r.y_range().contains(pointer.y))
-            .unwrap_or(from);
-        if over != from {
-            // A favorite is shown with the favorites whatever its folder.
-            let folder = groups.get(over)?.folder()?;
-            if groups.get(from)?.kind == Kind::Favorites {
-                return None;
-            }
-            if dropped {
-                return Some(ListOut::SetFolder(vec![id], folder.to_owned()));
-            }
-            ui.painter().rect_stroke(
-                self.groups[over],
-                8.0,
-                Stroke::new(1.5, p.accent),
-                StrokeKind::Inside,
-            );
-            return None;
-        }
-        let rows: Vec<(ProfileId, Rect)> = self
-            .rows
-            .iter()
-            .filter(|(group, ..)| *group == from)
-            .map(|(_, id, rect)| (*id, *rect))
-            .collect();
-        let at = rows.iter().position(|(row, _)| *row == id)?;
-        // The gap the pointer is over: 0 is before the first row.
-        let slot = rows
-            .iter()
-            .filter(|(_, r)| r.center().y < pointer.y)
-            .count();
-        if slot == at || slot == at + 1 {
-            return None;
-        }
-        let (target, rect) = rows[slot.saturating_sub(1)];
-        if dropped {
-            return Some(ListOut::Move {
-                id,
-                target,
-                after: slot > 0,
-            });
-        }
-        let y = if slot == 0 {
-            rect.top() - 1.0
+/// The icon of a connection's kind, in its colour.
+fn paint_tile(painter: &Painter, row: Rect, info: &RowInfo) {
+    let tile = tile_rect(row);
+    painter.rect_filled(tile, 7.0, info.tint.gamma_multiply(0.16));
+    icons::paint(painter, tile.shrink(6.0), &info.icon, info.tint);
+}
+
+/// The two lines of a connection, leaving `room` on the right.
+fn paint_text(painter: &Painter, row: Rect, name: &str, summary: &str, room: f32, p: &Palette) {
+    let mut text = row.shrink2(vec2(9.0, 5.0));
+    text.min.x = tile_rect(row).right() + 9.0;
+    text.max.x -= room;
+    let (top, bottom) = text.split_top_bottom_at_fraction(0.55);
+    paint_line(painter, top, name, theme::semibold(13.5), p.ink, false);
+    paint_line(painter, bottom, summary, theme::small(), p.muted, false);
+}
+
+/// The arrow (if it says whether it is open), the icon and the name of a folder.
+fn paint_folder(
+    painter: &Painter,
+    rect: Rect,
+    name: &str,
+    open: Option<bool>,
+    right: f32,
+    p: &Palette,
+) {
+    let y = rect.center().y;
+    let square = |x: f32, size: f32| Rect::from_center_size(pos2(x, y), vec2(size, size));
+    if let Some(open) = open {
+        let arrow = if open {
+            &icons::CHEVRON_DOWN
         } else {
-            rect.bottom() + 1.0
+            &icons::CHEVRON_RIGHT
         };
-        ui.painter()
-            .hline(rect.x_range(), y, Stroke::new(2.0, p.accent));
-        None
+        icons::paint(painter, square(rect.left() + 9.0, 12.0), arrow, p.muted);
     }
+    let icon = square(rect.left() + 26.0, 15.0);
+    icons::paint(painter, icon, &icons::FOLDER, p.muted);
+    let x = rect.left() + 39.0;
+    let job = line_job(name, theme::semibold(13.0), p.ink, right - x);
+    let galley = painter.layout_job(job);
+    painter.galley(pos2(x, y - galley.size().y / 2.0), galley, p.ink);
 }
 
 /// Puts `id` before or after `target`. Says whether anything changed.

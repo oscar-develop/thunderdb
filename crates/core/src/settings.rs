@@ -28,6 +28,8 @@ pub struct Settings {
     pub skipped_version: String,
     /// Collapsed folders of the connection list.
     pub folded: BTreeSet<String>,
+    /// The folders in the order the user gave them.
+    pub folder_order: Vec<String>,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             check_updates: true,
             skipped_version: String::new(),
             folded: BTreeSet::new(),
+            folder_order: Vec::new(),
         }
     }
 }

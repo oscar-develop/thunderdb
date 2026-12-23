@@ -4,6 +4,7 @@
 //! framework can be changed, or a CLI added, without touching it.
 
 pub mod error;
+pub mod folders;
 pub mod history;
 pub mod json;
 pub mod layout;

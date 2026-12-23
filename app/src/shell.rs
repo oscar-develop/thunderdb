@@ -1,6 +1,6 @@
 //! Main window: sidebar, connection tabs and common dialogs.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,9 +13,9 @@ use thunderdb_core::link::{Poll, RequestId, Waker};
 use thunderdb_core::secrets::{Secret, SecretStore};
 use thunderdb_core::settings::Settings;
 use thunderdb_core::storage::{Storage, StorageCmd, StorageEvt};
-use thunderdb_core::{Lang, Profile, ProfileId, UiError};
+use thunderdb_core::{Lang, Profile, ProfileId, UiError, folders};
 
-use crate::connections::{ConnectionList, ListOut, RowInfo, move_profile};
+use crate::connections::{Arrangement, ConnectionList, ListOut, RowInfo, move_profile};
 use crate::i18n::{self, tr};
 use crate::modules::gallery::Scene;
 use crate::perf::Perf;
@@ -690,8 +690,9 @@ impl Shell {
         let filter = self.active_module.map(|m| self.modules[m].module().id());
         // Taken out while it is drawn, so the rest of the window can be read.
         let mut list = std::mem::take(&mut self.list);
-        let mut folded = std::mem::take(&mut self.settings.folded);
-        let before = folded.clone();
+        let folders = self.folders();
+        let mut folded = self.settings.folded.clone();
+        let mut order = self.settings.folder_order.clone();
         let shown: Option<Vec<&Profile>> = self.profiles.as_ref().map(|all| {
             all.iter()
                 .filter(|p| filter.as_ref().is_none_or(|id| p.module == *id))
@@ -709,16 +710,53 @@ impl Shell {
                 active: !self.prefs.open && tab == Some(self.active_tab),
             }
         };
-        let out = list.ui(ui, shown.as_deref(), &mut folded, &info);
+        let arrangement = Arrangement {
+            folded: &mut folded,
+            order: &mut order,
+        };
+        let out = list.ui(ui, shown.as_deref(), &folders, arrangement, &info);
         self.list = list;
-        let changed = folded != before;
-        self.settings.folded = folded;
-        if changed {
+        if folded != self.settings.folded || order != self.settings.folder_order {
+            self.settings.folded = folded;
+            self.settings.folder_order = order;
             self.send(StorageCmd::SaveSettings(self.settings.clone()));
         }
         if let Some(out) = out {
             self.list_out(out);
         }
+    }
+
+    /// Every folder there is, in the user's order.
+    fn folders(&self) -> Vec<String> {
+        let names = self.profiles.iter().flatten().map(|p| p.folder.as_str());
+        let names = folders::ordered(names, &self.settings.folder_order);
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Moves connections to a folder. If they were all of theirs and this one is new, the folder
+    /// has only changed its name: it keeps its place, and it stays collapsed if it was.
+    fn set_folder(&mut self, ids: &[ProfileId], folder: &str) {
+        let all = || self.profiles.iter().flatten();
+        let before: BTreeSet<&str> = all()
+            .filter(|p| ids.contains(&p.id))
+            .map(|p| p.folder.as_str())
+            .collect();
+        let renamed = match before.first() {
+            Some(old) if before.len() == 1 && !old.is_empty() && !folder.is_empty() => {
+                let stays =
+                    all().any(|p| p.folder == folder || (p.folder == *old && !ids.contains(&p.id)));
+                (!stays).then(|| (*old).to_owned())
+            }
+            _ => None,
+        };
+        if let Some(old) = renamed {
+            folders::rename(&mut self.settings.folder_order, &old, folder);
+            if self.settings.folded.remove(&old) {
+                self.settings.folded.insert(folder.to_owned());
+            }
+            self.send(StorageCmd::SaveSettings(self.settings.clone()));
+        }
+        self.change(ids, |p| folder.clone_into(&mut p.folder));
     }
 
     fn list_out(&mut self, out: ListOut) {
@@ -739,7 +777,7 @@ impl Shell {
                 }
             }
             ListOut::Favorite(ids, on) => self.change(&ids, |p| p.favorite = on),
-            ListOut::SetFolder(ids, folder) => self.change(&ids, |p| p.folder.clone_from(&folder)),
+            ListOut::SetFolder(ids, folder) => self.set_folder(&ids, &folder),
             ListOut::Delete(ids) => self.ask_delete(ids),
             ListOut::Move { id, target, after } => {
                 if let Some(profiles) = &mut self.profiles
@@ -938,9 +976,9 @@ impl Shell {
 
     fn dialogs(&mut self, ctx: &Context) {
         self.module_picker(ctx);
-        let folders = self.profiles.iter().flatten().map(|p| p.folder.clone());
-        let folders = folders.filter(|f| !f.is_empty()).collect();
-        if let Some(out) = self.list.dialog(ctx, &folders) {
+        let folders = self.folders();
+        let profiles = self.profiles.as_deref().unwrap_or_default();
+        if let Some(out) = self.list.dialog(ctx, &folders, profiles) {
             self.list_out(out);
         }
         if let Some(action) = self.form.as_mut().and_then(|f| f.show(ctx)) {
@@ -1394,6 +1432,54 @@ mod tests {
         drag(&mut h, from, to);
         let shell = h.state().as_ref().unwrap();
         assert_eq!(shell.profile(ids[1]).unwrap().folder, "Trabajo");
+    }
+
+    #[test]
+    fn a_connection_is_dragged_out_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, ids) = with_profiles(dir.path(), &["uno"]);
+        let shell = h.state_mut().as_mut().unwrap();
+        shell.list_out(ListOut::SetFolder(vec![ids[0]], "Trabajo".into()));
+        h.run_steps(30);
+        // The strip that takes it out is right under the list.
+        let from = h.get_by_label("uno").rect().center();
+        drag(&mut h, from, from + vec2(0.0, 50.0));
+        let shell = h.state().as_ref().unwrap();
+        assert_eq!(shell.profile(ids[0]).unwrap().folder, "");
+    }
+
+    #[test]
+    fn folders_are_arranged_by_dragging_and_from_their_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, ids) = with_profiles(dir.path(), &["uno", "dos", "tres"]);
+        let shell = h.state_mut().as_mut().unwrap();
+        for (id, folder) in ids.iter().zip(["A", "B", "C"]) {
+            shell.list_out(ListOut::SetFolder(vec![*id], folder.into()));
+        }
+        h.run_steps(30);
+        let order = |h: &Harness<'_, Option<Shell>>| {
+            h.state().as_ref().unwrap().settings.folder_order.clone()
+        };
+        let from = h.get_by_label("C").rect().center();
+        let to = h.get_by_label("A").rect().center_top();
+        drag(&mut h, from, to);
+        assert_eq!(order(&h), ["C", "A", "B"]);
+        h.run_steps(30);
+        let top = |name: &str| h.get_by_label(name).rect().top();
+        assert!(top("C") < top("A") && top("A") < top("B"));
+        // With another name it stays in its place. The storage confirms each change a bit later,
+        // and it has to have finished with the ones before.
+        std::thread::sleep(Duration::from_millis(300));
+        h.run_steps(3);
+        let shell = h.state_mut().as_mut().unwrap();
+        shell.list_out(ListOut::SetFolder(vec![ids[2]], "Z".into()));
+        assert_eq!(order(&h), ["Z", "A", "B"]);
+        h.run_steps(30);
+        h.get_by_label("Z").click_secondary();
+        h.run_steps(3);
+        h.get_by_label(tr(i18n::MOVE_DOWN)).click();
+        h.run_steps(3);
+        assert_eq!(order(&h), ["A", "Z", "B"]);
     }
 
     #[test]

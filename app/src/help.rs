@@ -51,15 +51,15 @@ const TOPICS: &[Topic] = &[
         ),
         Text::new(
             "- Marca como favoritas las que más usas y saldrán arriba.\n\
-             - Crea carpetas, arrastra las conexiones a ellas y pliégalas una a una o todas.\n\
+             - Crea carpetas, arrastra las conexiones a ellas y pliégalas una a una o todas. Las carpetas también se arrastran, para ponerlas en el orden que quieras; el clic derecho hace lo mismo.\n\
              - Elige varias con su casilla, Ctrl+Clic o Mayús+Clic para abrirlas, moverlas o borrarlas juntas.\n\
              - El buscador no distingue mayúsculas ni tildes.",
             "- Marca com a favorites les que més fas servir i sortiran a dalt.\n\
-             - Crea carpetes, arrossega-hi les connexions i plega-les una a una o totes.\n\
+             - Crea carpetes, arrossega-hi les connexions i plega-les una a una o totes. Les carpetes també s'arrosseguen, per posar-les en l'ordre que vulguis; el clic dret fa el mateix.\n\
              - Tria'n diverses amb la casella, Ctrl+Clic o Maj+Clic per obrir-les, moure-les o esborrar-les juntes.\n\
              - El cercador no distingeix majúscules ni accents.",
             "- Mark the ones you use most as favorites and they go to the top.\n\
-             - Create folders, drag the connections to them and fold them one by one or all.\n\
+             - Create folders, drag the connections to them and fold them one by one or all. Folders are dragged too, to put them in the order you like; a right click does the same.\n\
              - Choose several with their box, Ctrl+Click or Shift+Click to open, move or delete them together.\n\
              - The search ignores capitals and accents.",
         ),

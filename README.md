@@ -164,7 +164,7 @@ is remembered, and a right click on a cell filters by its value or excludes it.
 or table more than once to compare.
 
 **Connections.** The sidebar lists them by kind or all together. Mark the ones you use most as favorites to keep them in
-their own group at the top, keep the rest in folders that collapse one by one or all at once, and drag them to put them
+their own group at the top, keep the rest in folders that collapse one by one or all at once, and drag connections and folders to put them
 in any order or in another folder. Choose several with their box, Ctrl+Click or Shift+Click to open, move or delete them
 together.
 
@@ -301,7 +301,7 @@ A new database is a crate with its logic plus a view in `app/src/modules`, regis
 ## Status
 
 ThunderDB 1.0 is the first public release. Redis, PostgreSQL and MongoDB are complete and tested against Redis 6 and 8,
-Valkey 8, PostgreSQL 17, MongoDB 4.0 and MongoDB 8. Not tested yet: macOS and Linux by hand, remote servers with real latency,
+Valkey 8, PostgreSQL 17, and MongoDB 3.6, 4.0, 4.2, 4.4 and 8. Not tested yet: macOS and Linux by hand, remote servers with real latency,
 PostgreSQL older than 17, and MongoDB replica sets, sharding or TLS. Bug reports for any of these are very welcome.
 
 Next: an HTTP client module, and more databases.

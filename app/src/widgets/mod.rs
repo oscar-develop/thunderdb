@@ -5,6 +5,7 @@ pub mod choice;
 pub mod confirm;
 pub mod console;
 pub mod controls;
+pub mod drag;
 pub mod editor;
 pub mod form;
 pub mod icons;
