@@ -1434,12 +1434,12 @@ fn choose_file(cx: &AppCx, collection: &str) -> oneshot::Receiver<Answer> {
     let waker = cx.waker.clone();
     let name = format!("{collection}.json");
     cx.runtime.spawn(async move {
-        let file = rfd::AsyncFileDialog::new()
-            .set_file_name(name)
+        let file = chooser::dialog(None, &name)
+            .await
             .add_filter("JSON", &["json"])
             .save_file()
             .await;
-        let _ = tx.send(chooser::answer(file).await);
+        let _ = tx.send(chooser::answer_to_save(file, &name).await);
         waker();
     });
     rx

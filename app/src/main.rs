@@ -3,6 +3,10 @@
 
 mod chooser;
 mod connections;
+// The same file as in ThunderGit: not everything in it is used here.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod desktop;
 mod devtools;
 #[cfg(target_os = "linux")]
 mod display;
@@ -131,6 +135,11 @@ fn portable_dir() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// The command line. On Linux a path may not be valid text, and `std::env::args` would panic.
+fn arguments() -> impl Iterator<Item = String> {
+    std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     display::ensure();
@@ -139,7 +148,7 @@ fn main() -> anyhow::Result<()> {
         env_logger::Env::default().default_filter_or("warn,thunderdb=info"),
     )
     .init();
-    let args = Args::parse(std::env::args().skip(1))?;
+    let args = Args::parse(arguments().skip(1))?;
 
     let mut viewport = ViewportBuilder::default()
         .with_title("ThunderDB")
@@ -169,6 +178,8 @@ fn main() -> anyhow::Result<()> {
                     None => storage::default_dir()?,
                 },
             };
+            #[cfg(target_os = "linux")]
+            desktop::init(&cc.egui_ctx);
             let secrets = Arc::new(KeyringStore::new("ThunderDB"));
             let mut shell = Shell::new(&cc.egui_ctx, dir, secrets, args.gallery)?;
             if args.gallery.is_some() {
@@ -206,6 +217,8 @@ impl eframe::App for ThunderApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.shell.perf.record(frame.info().cpu_usage);
         self.shell.ui(ui);
+        #[cfg(target_os = "linux")]
+        desktop::ui(ui.ctx());
         if let Some(started) = self.started.take() {
             log::info!("first frame in {} ms", started.elapsed().as_millis());
         }

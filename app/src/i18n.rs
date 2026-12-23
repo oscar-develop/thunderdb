@@ -61,8 +61,8 @@ pub fn count(value: usize, one: Text, many: Text) -> String {
 }
 
 macro_rules! texts {
-    ($($name:ident = $es:literal, $ca:literal, $en:literal;)*) => {
-        $(pub const $name: Text = Text::new($es, $ca, $en);)*
+    ($($(#[$attr:meta])* $name:ident = $es:literal, $ca:literal, $en:literal;)*) => {
+        $($(#[$attr])* pub const $name: Text = Text::new($es, $ca, $en);)*
     };
 }
 
@@ -300,6 +300,15 @@ texts! {
 texts! {
     CHECK_UPDATES = "Buscar versiones nuevas al arrancar", "Cerca versions noves en arrencar", "Check for new versions on startup";
     UPDATES = "Versiones", "Versions", "Updates";
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    NOTHING_TO_OPEN_WITH = "No hay ningún programa para abrirlo", "No hi ha cap programa per obrir-ho", "There is no program to open it with";
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    OPEN_FAILED_HELP = "El sistema no tiene con qué abrirlo. Puedes copiar la dirección y abrirla tú.", "El sistema no té amb què obrir-ho. Pots copiar l'adreça i obrir-la tu.", "The system has nothing to open it with. You can copy the address and open it yourself.";
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    OPEN_FAILED_OUTSIDE = "No se ha podido abrir", "No s'ha pogut obrir", "It could not be opened";
+    UPDATE_ENTER = "No se ha podido instalar. Pulsa Intro para cerrar.", "No s'ha pogut instal·lar. Prem Retorn per tancar.", "It could not be installed. Press Enter to close.";
+    UPDATE_NOT_ALLOWED = "No se ha llegado a instalar. Vuelve a intentarlo, o hazlo tú en una terminal.", "No s'ha arribat a instal·lar. Torna-ho a provar, o fes-ho tu en un terminal.", "It was not installed. Try again, or do it yourself in a terminal.";
+    UPDATE_PASSWORD = "Escribe tu contraseña en la ventana que se ha abierto para instalarla.", "Escriu la teva contrasenya a la finestra que s'ha obert per instal·lar-la.", "Type your password in the window that has opened to install it.";
     UPDATE_DOWNLOAD = "Descargar", "Descarrega", "Download";
     UPDATE_LATER = "Más tarde", "Més tard", "Later";
     UPDATE_NOTES = "Novedades", "Novetats", "What's new";

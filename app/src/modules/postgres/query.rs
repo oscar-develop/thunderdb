@@ -93,12 +93,12 @@ impl Choosing {
         let waker = cx.waker.clone();
         let name = format!("{}.{}", tr(i18n::RESULT_FILE), format.extension());
         cx.runtime.spawn(async move {
-            let file = rfd::AsyncFileDialog::new()
-                .set_file_name(name)
+            let file = chooser::dialog(None, &name)
+                .await
                 .add_filter(format.extension().to_uppercase(), &[format.extension()])
                 .save_file()
                 .await;
-            let _ = tx.send(chooser::answer(file).await);
+            let _ = tx.send(chooser::answer_to_save(file, &name).await);
             waker();
         });
         Self {

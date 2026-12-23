@@ -162,10 +162,10 @@ impl Shell {
         if let Some(runtime) = self._runtime.take() {
             runtime.shutdown_timeout(Duration::from_secs(1));
         }
-        if let Some((installer, all_users)) = self.prefs.installer()
-            && let Err(e) = update::run_installer(installer, all_users)
+        if let Some((install, path)) = self.prefs.update_ready()
+            && let Err(e) = update::finish(install, path)
         {
-            log::error!("could not run the installer {}: {e}", installer.display());
+            log::error!("could not run {}: {e}", path.display());
         }
     }
 

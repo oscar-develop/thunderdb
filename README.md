@@ -224,8 +224,11 @@ and choose **Open Anyway**.
 
 The macOS version is in testing: GitHub builds it, but nobody has tried it by hand on a Mac yet. The Linux version has had
 much less use than the Windows one, and its ARM64 build has not been tried on a real machine. Please
-[report](https://github.com/oscar-develop/thunderdb/issues/new/choose) anything odd. On both, new versions are announced and the
-download page is opened; only the Windows installer updates itself.
+[report](https://github.com/oscar-develop/thunderdb/issues/new/choose) anything odd.
+
+**Update now** also works there: the .deb is installed with `apt`, which asks for your password in a window or in a terminal,
+and the AppImage and the macOS app are replaced where they are. With the .tar.gz the download page is opened. On WSL, links
+open in the browser of Windows.
 
 ## Build from source
 
