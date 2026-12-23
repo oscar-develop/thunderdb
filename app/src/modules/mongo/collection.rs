@@ -1,7 +1,6 @@
 //! A collection's tab: find with filter, projection and sort, or aggregation; pages of
 //! documents in a table, document viewer and editing (insert, replace and delete).
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +21,7 @@ use super::admin::{AdminPanel, Section};
 use super::docview::{CardAction, Cards, DocView};
 use super::filter_bar::{self, Action, VisualFilter};
 use super::query_bar::{self, Assist, Query};
+use crate::chooser::{self, Answer, NoChooser};
 use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
@@ -142,7 +142,7 @@ pub struct CollectionTab {
     editing: Option<Editing>,
     deleting: Option<(Confirm, Arc<Document>)>,
     notice: Option<(String, bool)>,
-    choosing: Option<oneshot::Receiver<Option<PathBuf>>>,
+    choosing: Option<oneshot::Receiver<Answer>>,
     doc_view: DocView,
     /// The view chosen by hand, to remember it in the profile.
     view_changed: Option<DocView>,
@@ -1342,10 +1342,17 @@ impl CollectionTab {
         let path = match answer.try_recv() {
             Ok(path) => path,
             Err(oneshot::error::TryRecvError::Empty) => return,
-            Err(_) => None,
+            Err(_) => Ok(None),
         };
         self.choosing = None;
-        let Some(path) = path else { return };
+        let path = match path {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(NoChooser) => {
+                self.notice = Some((tr(i18n::NO_FILE_CHOOSER).to_owned(), true));
+                return;
+            }
+        };
         if self.running.is_some() {
             return;
         }
@@ -1422,7 +1429,7 @@ impl CollectionTab {
 }
 
 /// Save dialog in the background.
-fn choose_file(cx: &AppCx, collection: &str) -> oneshot::Receiver<Option<PathBuf>> {
+fn choose_file(cx: &AppCx, collection: &str) -> oneshot::Receiver<Answer> {
     let (tx, rx) = oneshot::channel();
     let waker = cx.waker.clone();
     let name = format!("{collection}.json");
@@ -1432,7 +1439,7 @@ fn choose_file(cx: &AppCx, collection: &str) -> oneshot::Receiver<Option<PathBuf
             .add_filter("JSON", &["json"])
             .save_file()
             .await;
-        let _ = tx.send(file.map(|f| f.path().to_owned()));
+        let _ = tx.send(chooser::answer(file).await);
         waker();
     });
     rx

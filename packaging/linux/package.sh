@@ -74,7 +74,7 @@ Architecture: $deb_arch
 Maintainer: Thundercode <oscar@thundercode.es>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: libc6 (>= 2.35), libgcc-s1, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1$extra_depends
-Recommends: xdg-desktop-portal, gnome-keyring | kwalletmanager
+Recommends: zenity | xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde, gnome-keyring | kwalletmanager
 Section: devel
 Priority: optional
 Homepage: https://thundercode.es/$bin

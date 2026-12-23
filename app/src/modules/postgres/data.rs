@@ -22,6 +22,7 @@ use thunderdb_postgres::session::PgCmd;
 use super::explorer::Link;
 use super::query::{Choosing, Conn, error_box, export_menu, export_notice, viewer_panel};
 use super::results::{CellViewer, table_columns, value_cell};
+use crate::chooser::NoChooser;
 use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, dialog, palette};
@@ -1585,8 +1586,13 @@ impl DataTab {
             return;
         };
         self.choosing = None;
-        let Some((path, format, sql)) = answer else {
-            return;
+        let (path, format, sql) = match answer {
+            Ok(Some(chosen)) => chosen,
+            Ok(None) => return,
+            Err(NoChooser) => {
+                self.notice = Some((tr(i18n::NO_FILE_CHOOSER).to_owned(), true));
+                return;
+            }
         };
         if self.running.is_some() {
             return;

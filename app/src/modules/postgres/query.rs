@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 
 use super::explorer::Link;
 use super::results::{CellViewer, Output, ResultRows, plan_ui, table_columns};
+use crate::chooser::{self, Answer, NoChooser};
 use crate::i18n::{self, number, tr};
 use crate::registry::AppCx;
 use crate::theme::{self, palette};
@@ -77,10 +78,13 @@ struct Pending {
 
 /// Export waiting for the file to be chosen.
 pub struct Choosing {
-    answer: oneshot::Receiver<Option<PathBuf>>,
+    answer: oneshot::Receiver<Answer>,
     format: Format,
     sql: String,
 }
+
+/// The file chosen for an export, with its format and its query.
+type Chosen = (PathBuf, Format, String);
 
 impl Choosing {
     /// Opens the save dialog in the background.
@@ -94,7 +98,7 @@ impl Choosing {
                 .add_filter(format.extension().to_uppercase(), &[format.extension()])
                 .save_file()
                 .await;
-            let _ = tx.send(file.map(|f| f.path().to_owned()));
+            let _ = tx.send(chooser::answer(file).await);
             waker();
         });
         Self {
@@ -104,12 +108,15 @@ impl Choosing {
         }
     }
 
-    /// `Some(Some(…))` with the chosen file; `Some(None)` if it was cancelled.
-    pub fn poll(&mut self) -> Option<Option<(PathBuf, Format, String)>> {
+    /// `Some(Ok(Some(…)))` with the chosen file; `Some(Ok(None))` if it was cancelled.
+    pub fn poll(&mut self) -> Option<Result<Option<Chosen>, NoChooser>> {
         match self.answer.try_recv() {
-            Ok(Some(path)) => Some(Some((path, self.format, std::mem::take(&mut self.sql)))),
+            Ok(Ok(Some(path))) => {
+                Some(Ok(Some((path, self.format, std::mem::take(&mut self.sql)))))
+            }
+            Ok(Err(e)) => Some(Err(e)),
             Err(oneshot::error::TryRecvError::Empty) => None,
-            Ok(None) | Err(_) => Some(None),
+            Ok(Ok(None)) | Err(_) => Some(Ok(None)),
         }
     }
 }
@@ -825,8 +832,13 @@ impl QueryTab {
             return;
         };
         self.choosing = None;
-        let Some((path, format, sql)) = answer else {
-            return;
+        let (path, format, sql) = match answer {
+            Ok(Some(chosen)) => chosen,
+            Ok(None) => return,
+            Err(NoChooser) => {
+                self.notice = Some((tr(i18n::NO_FILE_CHOOSER).to_owned(), true));
+                return;
+            }
         };
         if self.running.is_some() {
             return;

@@ -216,7 +216,7 @@ in Settings.
 
 Make the AppImage executable (file properties, or `chmod +x`) and open it; install the .deb with your software center or
 `sudo apt install ./ThunderDB-linux-x64.deb`. Saving passwords needs a secret service (GNOME Keyring, KWallet) and the file
-dialogs need `xdg-desktop-portal`; GNOME and KDE bring both.
+dialogs need `zenity` or the `xdg-desktop-portal` of your desktop; GNOME and KDE bring both. On WSL, `sudo apt install zenity`.
 
 **macOS (beta)** 11 or newer, Apple Silicon and Intel: [ThunderDB-macos-universal.dmg](https://github.com/oscar-develop/thunderdb/releases/latest/download/ThunderDB-macos-universal.dmg). Drag ThunderDB to Applications.
 It is not notarized by Apple yet, so the first time macOS refuses to open it: go to **System Settings › Privacy & Security**
@@ -234,7 +234,7 @@ You need [Rust](https://rustup.rs) 1.96 or newer and a C compiler:
 - **Windows:** Visual Studio Build Tools with the "Desktop development with C++" workload.
 - **macOS:** `xcode-select --install`.
 - **Linux (Debian/Ubuntu):** `sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libx11-dev libgl1-mesa-dev libdbus-1-dev`.
-  Saving passwords needs a secret service (GNOME Keyring, KWallet…) and the save dialog needs `xdg-desktop-portal`, which GNOME and KDE already have.
+  Saving passwords needs a secret service (GNOME Keyring, KWallet…) and the save dialog needs `zenity` or `xdg-desktop-portal`, which GNOME and KDE already have.
 
 ```powershell
 git clone https://github.com/oscar-develop/thunderdb

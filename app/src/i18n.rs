@@ -229,6 +229,7 @@ texts! {
     NOT_YET = "La conexión con el servidor llega en una fase posterior.", "La connexió amb el servidor arriba en una fase posterior.", "Connecting to the server comes in a later phase.";
     NO_CONNECTIONS = "Todavía no hay conexiones", "Encara no hi ha connexions", "No connections yet";
     NO_EXACT_KEY = "No hay ninguna clave con ese nombre exacto. Usa * para buscar una parte: *texto*", "No hi ha cap clau amb aquest nom exacte. Fes servir * per cercar-ne una part: *text*", "No key has that exact name. Use * to search for part of it: *text*";
+    NO_FILE_CHOOSER = "No se puede abrir la ventana para elegir archivos: falta zenity (sudo apt install zenity)", "No es pot obrir la finestra per triar fitxers: falta zenity (sudo apt install zenity)", "The window to choose files cannot be opened: zenity is missing (sudo apt install zenity)";
     NO_FILTER_RESULTS = "Ninguna clave leída pasa el filtro", "Cap clau llegida passa el filtre", "No loaded key matches the filter";
     NO_ITEMS = "No hay elementos", "No hi ha elements", "No items";
     NO_KEYS = "No hay claves", "No hi ha claus", "No keys";

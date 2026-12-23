@@ -4982,6 +4982,7 @@ dependencies = [
  "thunderdb-redis",
  "tokio",
  "winresource",
+ "zbus",
 ]
 
 [[package]]
