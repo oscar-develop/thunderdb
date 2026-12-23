@@ -111,7 +111,9 @@ jobs:
   retry:
     name: try again if there was no Mac
     needs: dmg
-    if: ${{ always() && needs.dmg.result == 'cancelled' }}
+    # Without a Mac the result is not `cancelled` but `failure`, as if the build had failed: what
+    # tells them apart is that no runner ever took the job.
+    if: ${{ !cancelled() && needs.dmg.result != 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -122,7 +124,7 @@ jobs:
       - run: |
           runner=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "macOS universal") | .runner_name // ""')
           if [ -n "$runner" ]; then
-            echo "It had a Mac ($runner), so somebody cancelled it: nothing to do."
+            echo "It had a Mac ($runner), so the job itself failed: it is not retried."
           elif [ "$ATTEMPT" -ge "$ATTEMPTS" ]; then
             echo "::error::No Mac after $ATTEMPT attempts. Run this workflow by hand later, with the tag $TAG."
             exit 1
