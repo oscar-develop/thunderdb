@@ -1,4 +1,4 @@
-# Builds and tests on Windows, macOS and Linux. Tests that need servers (marked
+# Builds and tests on Windows and Linux (macOS, only for a release: see macos.yml). Tests that need servers (marked
 # #[ignore]) run only on Linux, with the same containers as dev/compose.yaml.
 name: CI
 
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

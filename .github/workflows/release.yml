@@ -1,16 +1,14 @@
-# Windows, Linux and macOS releases. When a v* tag is pushed (for example v1.0.0):
+# Windows and Linux releases. When a v* tag is pushed (for example v1.0.0):
 #   1. Windows: builds thunderdb.exe for x64 and arm64 (each on its own runner, no cross-compiling)
 #      and packages the installer (Inno Setup), the MSI (WiX) and the portable ZIP for each,
 #   2. Linux: AppImage, .deb and .tar.gz for x64 and arm64, built on Ubuntu 22.04 so that they
 #      run on any distribution with glibc 2.35 or newer,
-#   3. macOS: one universal .dmg (Apple Silicon and Intel),
-#   4. computes each file's SHA-256 and sends them to VirusTotal if there is a key,
-#   5. and creates the release as a DRAFT, to be reviewed and published by hand.
+#   3. computes each file's SHA-256 and sends them to VirusTotal if there is a key,
+#   4. and creates the release as a DRAFT, to be reviewed and published by hand.
 #
-# GitHub sometimes gives no macOS runner: then the draft is created without the .dmg and with a
-# warning, instead of holding back the other systems. Re-run the macOS job and upload it by hand.
+# The .dmg for macOS comes from macos.yml, which adds it to the release when it is ready.
 #
-# "Run workflow" (by hand, without a tag) does steps 1 to 3 and keeps the files as
+# "Run workflow" (by hand, without a tag) does steps 1 and 2 and keeps the files as
 # workflow artifacts: useful to test the packaging without publishing anything.
 name: Release
 
@@ -132,33 +130,10 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  macos:
-    name: macOS universal
-    needs: version
-    runs-on: macos-latest
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Build
-        run: |
-          cargo build --release --locked -p thunderdb --target aarch64-apple-darwin
-          cargo build --release --locked -p thunderdb --target x86_64-apple-darwin
-      - name: Package
-        run: packaging/macos/package.sh target/aarch64-apple-darwin/release/thunderdb target/x86_64-apple-darwin/release/thunderdb dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: thunderdb-macos
-          path: dist/*
-          if-no-files-found: error
-
   publish:
     name: create the release (draft)
-    needs: [package, linux, macos]
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.package.result == 'success' && needs.linux.result == 'success' }}
+    needs: [package, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,9 +146,6 @@ jobs:
           pattern: thunderdb-*
           path: dist
           merge-multiple: true
-      - name: Warn if there is no macOS build
-        if: needs.macos.result != 'success'
-        run: echo "::warning::This draft has no .dmg because the macOS job did not finish"
       - name: SHA-256
         run: |
           cd dist
@@ -185,7 +157,7 @@ jobs:
       - name: Send to VirusTotal
         if: env.VT_API_KEY != ''
         run: |
-          for file in dist/*.exe dist/*.msi dist/*.zip dist/*.dmg dist/*.deb dist/*.AppImage dist/*.tar.gz; do
+          for file in dist/*.exe dist/*.msi dist/*.zip dist/*.deb dist/*.AppImage dist/*.tar.gz; do
             [ -e "$file" ] || continue
             url=$(curl -sS -H "x-apikey: $VT_API_KEY" https://www.virustotal.com/api/v3/files/upload_url | jq -r .data)
             curl -sS -H "x-apikey: $VT_API_KEY" -F "file=@$file" "$url" > /dev/null && echo "sent $file"

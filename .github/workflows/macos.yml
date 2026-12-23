@@ -1,0 +1,132 @@
+# The macOS side of a release, apart from the others so that it never holds them back. When a v* tag
+# is pushed:
+#   1. runs the tests on a Mac (the CI doesn't) and builds one universal .dmg,
+#   2. waits for the release that release.yml creates and adds the .dmg to it, with its SHA-256.
+#      It doesn't matter whether it is still a draft or already published.
+#
+# GitHub cancels a job after 15 minutes if it has no Mac free. Then the workflow is started again by
+# itself, up to ATTEMPTS times. Any other failure (the tests, the build) is not retried.
+#
+# "Run workflow" (by hand) does the same for a tag that already exists.
+name: macOS
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release (v1.2.3)
+        required: true
+      attempt:
+        description: Attempt number (the retries fill it in)
+        default: '1'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+  ATTEMPT: ${{ inputs.attempt || '1' }}
+  ATTEMPTS: '6'
+
+jobs:
+  dmg:
+    name: macOS universal
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo test --workspace --locked
+      - name: Build
+        run: |
+          cargo build --release --locked -p thunderdb --target aarch64-apple-darwin
+          cargo build --release --locked -p thunderdb --target x86_64-apple-darwin
+      - name: Package
+        run: packaging/macos/package.sh target/aarch64-apple-darwin/release/thunderdb target/x86_64-apple-darwin/release/thunderdb dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thunderdb-macos
+          path: dist/*
+          if-no-files-found: error
+
+  attach:
+    name: add it to the release
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: thunderdb-macos
+          path: dist
+      - name: Wait for the release
+        run: |
+          for _ in $(seq 60); do
+            gh release view "$TAG" > /dev/null 2>&1 && exit 0
+            sleep 60
+          done
+          echo "::error::There is no release for $TAG"
+          exit 1
+      - name: Send to VirusTotal
+        if: env.VT_API_KEY != ''
+        run: |
+          for file in dist/*.dmg; do
+            url=$(curl -sS -H "x-apikey: $VT_API_KEY" https://www.virustotal.com/api/v3/files/upload_url | jq -r .data)
+            curl -sS -H "x-apikey: $VT_API_KEY" -F "file=@$file" "$url" > /dev/null && echo "sent $file"
+          done
+      - name: Upload the .dmg and its SHA-256
+        run: |
+          set -euo pipefail
+          mkdir sums
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir sums
+          gh release view "$TAG" --json body --jq .body > notes.md
+          cd dist
+          for file in *.dmg; do
+            hash=$(sha256sum -- "$file" | cut -d ' ' -f 1)
+            # Its lines are replaced, in case it had been added before.
+            { grep -vF -- "$file" ../sums/SHA256SUMS.txt || true; echo "$hash  $file"; } > ../sums/new
+            mv ../sums/new ../sums/SHA256SUMS.txt
+            { grep -vF -- "| \`$file\` |" ../notes.md || true
+              echo "| \`$file\` | \`$hash\` | [scan](https://www.virustotal.com/gui/file/$hash) |"
+            } > ../notes.new
+            mv ../notes.new ../notes.md
+          done
+          cd ..
+          gh release upload "$TAG" dist/*.dmg sums/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --notes-file notes.md
+
+  retry:
+    name: try again if there was no Mac
+    needs: dmg
+    if: ${{ always() && needs.dmg.result == 'cancelled' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          runner=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "macOS universal") | .runner_name // ""')
+          if [ -n "$runner" ]; then
+            echo "It had a Mac ($runner), so somebody cancelled it: nothing to do."
+          elif [ "$ATTEMPT" -ge "$ATTEMPTS" ]; then
+            echo "::error::No Mac after $ATTEMPT attempts. Run this workflow by hand later, with the tag $TAG."
+            exit 1
+          else
+            gh workflow run macos.yml -f tag="$TAG" -f attempt=$((ATTEMPT + 1))
+            echo "::notice::No Mac was free: attempt $((ATTEMPT + 1)) started."
+          fi

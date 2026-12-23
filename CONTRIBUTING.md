@@ -28,7 +28,7 @@ Command-line options for development:
 
 ## Checks
 
-Every pull request must pass these (the CI runs them on Windows, macOS and Linux):
+Every pull request must pass these (the CI runs them on Windows and Linux; on macOS, only for a release):
 
 ```powershell
 cargo fmt --all --check
