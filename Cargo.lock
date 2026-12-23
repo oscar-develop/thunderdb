@@ -4960,7 +4960,7 @@ dependencies = [
 
 [[package]]
 name = "thunderdb"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "thunderdb-core"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "criterion",
  "directories",
@@ -5004,7 +5004,7 @@ dependencies = [
 
 [[package]]
 name = "thunderdb-mongo"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "futures-util",
  "log",
@@ -5019,7 +5019,7 @@ dependencies = [
 
 [[package]]
 name = "thunderdb-postgres"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "criterion",
  "deadpool-postgres",
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "thunderdb-redis"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "criterion",
  "futures-util",
