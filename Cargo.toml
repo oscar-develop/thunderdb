@@ -5,7 +5,7 @@ members = ["crates/core", "crates/redis", "crates/postgres", "crates/mongo", "ap
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.7.3"
+version = "1.7.4"
 edition = "2024"
 rust-version = "1.96"
 publish = false
@@ -40,6 +40,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "1"
 keyring = "4"
+secret-service = { version = "5.2", default-features = false }
 log = "0.4"
 # Official driver. With rustls and its own DNS resolution (for mongodb+srv URLs).
 # Patched to also open servers older than MongoDB 4.4: see vendor/PATCHES.md.

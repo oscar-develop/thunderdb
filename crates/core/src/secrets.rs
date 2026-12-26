@@ -58,6 +58,35 @@ impl KeyringStore {
     }
 }
 
+/// Whether the system has where to keep secrets, but no keyring in it yet: a Linux that never
+/// started a desktop session, as in WSL. `keyring` fails then instead of creating it.
+#[cfg(target_os = "linux")]
+fn no_keyring_yet() -> bool {
+    use secret_service::{EncryptionType, Error, blocking::SecretService};
+    SecretService::connect(EncryptionType::Plain)
+        .is_ok_and(|s| matches!(s.get_default_collection(), Err(Error::NoResult)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn no_keyring_yet() -> bool {
+    false
+}
+
+/// Creates the first keyring. The system asks the user for a password for it.
+#[cfg(target_os = "linux")]
+fn create_keyring() -> Result<(), CoreError> {
+    use secret_service::{EncryptionType, blocking::SecretService};
+    // No secret goes through this connection.
+    SecretService::connect(EncryptionType::Plain)
+        .and_then(|s| s.create_collection("Default keyring", "default").map(drop))
+        .map_err(|e| CoreError::Keyring(e.to_string()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn create_keyring() -> Result<(), CoreError> {
+    Ok(())
+}
+
 fn keyring_error(error: keyring::Error) -> CoreError {
     CoreError::Keyring(error.to_string())
 }
@@ -67,19 +96,26 @@ impl SecretStore for KeyringStore {
         match self.entry(profile, key)?.get_password() {
             Ok(value) => Ok(Some(Secret::new(value))),
             Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) if no_keyring_yet() => Ok(None),
             Err(e) => Err(keyring_error(e)),
         }
     }
 
     fn set(&self, profile: ProfileId, key: &str, value: &Secret) -> Result<(), CoreError> {
-        self.entry(profile, key)?
-            .set_password(value.expose())
-            .map_err(keyring_error)
+        let entry = self.entry(profile, key)?;
+        match entry.set_password(value.expose()) {
+            Err(_) if no_keyring_yet() => {
+                create_keyring()?;
+                entry.set_password(value.expose()).map_err(keyring_error)
+            }
+            result => result.map_err(keyring_error),
+        }
     }
 
     fn delete(&self, profile: ProfileId, key: &str) -> Result<(), CoreError> {
         match self.entry(profile, key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) if no_keyring_yet() => Ok(()),
             Err(e) => Err(keyring_error(e)),
         }
     }

@@ -228,7 +228,8 @@ much less use than the Windows one, and its ARM64 build has not been tried on a 
 
 **Update now** also works there: the .deb is installed with `apt`, which asks for your password in a window or in a terminal,
 and the AppImage and the macOS app are replaced where they are. With the .tar.gz the download page is opened. On WSL, links
-open in the browser of Windows.
+open in the browser of Windows (or in the one of `$BROWSER`), and the first time a password is saved the system asks you to
+choose one for its keyring; it asks for it again after WSL restarts.
 
 ## Build from source
 

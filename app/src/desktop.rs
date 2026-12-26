@@ -34,6 +34,26 @@ struct Notice {
 /// To be able to show the dialog from the threads that wait for the programs.
 pub fn init(ctx: &Context) {
     let _ = WINDOW.set(ctx.clone());
+    if wsl().is_some() {
+        tell_the_screen();
+    }
+}
+
+/// The keyring asks for its password in a window of another program, which the system starts.
+/// Desktops tell it the screen when the session starts; on WSL nobody does, and it fails.
+fn tell_the_screen() {
+    let Some(program) = which("dbus-update-activation-environment") else {
+        return;
+    };
+    let mut command = Command::new(program);
+    command.arg("--systemd").args(
+        ["DISPLAY", "WAYLAND_DISPLAY"]
+            .into_iter()
+            .filter(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())),
+    );
+    if let Err(e) = start(command, None) {
+        log::warn!("the system was not told the screen: {e}");
+    }
 }
 
 fn failed(what: String) {
@@ -232,7 +252,8 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     if let Some(distro) = wsl()
         && let Some(mut command) = windows_program("explorer.exe")
     {
-        command.arg(format!("/select,{}", windows_path(path, &distro)));
+        // Apart: together, a path with spaces would put the quotes around both, and it opens Documents.
+        command.arg("/select,").arg(windows_path(path, &distro));
         return start(command, None);
     }
     open_folder(path.parent().unwrap_or(path))
@@ -305,10 +326,15 @@ pub fn run_in_terminal(script: &Path) -> io::Result<()> {
 
 /// On WSL, a console window of Windows with this same distribution and user. `conhost` is given
 /// the command as it is; other ways go through a shell that would read the `&` or `;` of a path.
+/// It isn't started directly: as it would get our input and output, it would show no window and
+/// end at once. Through `rundll32` it starts as from the desktop.
 fn windows_terminal(rest: impl FnOnce(&mut Command)) -> Option<Command> {
     let distro = wsl()?;
-    let mut command = windows_program("conhost.exe")?;
-    command.arg("wsl.exe").arg("-d").arg(distro);
+    let mut command = windows_program("rundll32.exe")?;
+    command
+        .arg("shell32.dll,ShellExec_RunDLL")
+        .args(["conhost.exe", "wsl.exe", "-d"])
+        .arg(distro);
     if let Some(user) = std::env::var_os("USER").filter(|user| !user.is_empty()) {
         command.arg("-u").arg(user);
     }

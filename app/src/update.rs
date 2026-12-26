@@ -496,13 +496,17 @@ async fn ask_in_a_window(file: &Path) -> anyhow::Result<bool> {
 
 /// The longest the password is waited for in the terminal.
 const TERMINAL_WAIT: Duration = Duration::from_secs(15 * 60);
+/// A terminal that hasn't run anything by then is not going to.
+const TERMINAL_START: Duration = Duration::from_secs(30);
 
 /// With `sudo` in a terminal, which leaves its result in a file.
 async fn ask_in_a_terminal(dir: &Path, file: &Path) -> anyhow::Result<()> {
     let script = dir.join("update.sh");
     let result = dir.join("result");
+    let started = dir.join("started");
     let text = format!(
         "#!/bin/sh\n\
+         : > {started}\n\
          code=1\n\
          finish() {{ echo $code > {result}.new; mv {result}.new {result}; }}\n\
          trap finish EXIT\n\
@@ -510,6 +514,7 @@ async fn ask_in_a_terminal(dir: &Path, file: &Path) -> anyhow::Result<()> {
          echo {title}\necho\n\
          if sudo /bin/sh -c {apt} sh {file}; then code=0; else\n\
          echo; echo {failed}; read -r _\nfi\n",
+        started = quoted(&started.to_string_lossy()),
         result = quoted(&result.to_string_lossy()),
         title = quoted(tr(i18n::UPDATE_TITLE)),
         apt = quoted(APT),
@@ -527,7 +532,8 @@ async fn ask_in_a_terminal(dir: &Path, file: &Path) -> anyhow::Result<()> {
             }
             bail!("{}", tr(i18n::UPDATE_NOT_ALLOWED));
         }
-        if start.elapsed() > TERMINAL_WAIT {
+        let elapsed = start.elapsed();
+        if elapsed > TERMINAL_WAIT || (elapsed > TERMINAL_START && !started.exists()) {
             bail!("{}", tr(i18n::UPDATE_NOT_ALLOWED));
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
