@@ -59,7 +59,7 @@ impl Report {
     pub fn hit_rate(&self) -> Option<f64> {
         let hits = self.number("keyspace_hits")?;
         let total = hits + self.number("keyspace_misses")?;
-        (total > 0).then(|| hits as f64 * 100.0 / total as f64)
+        (total > 0).then_some(hits as f64 * 100.0 / total as f64)
     }
 
     pub fn keyspaces(&self) -> Vec<Keyspace> {
